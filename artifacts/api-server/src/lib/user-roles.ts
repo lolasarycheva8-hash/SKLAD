@@ -5,6 +5,12 @@ export type AuthenticatedAppUser = Omit<AppUser, "role" | "legacyDriver"> & {
   role: UserRole;
 };
 
+export function isLogisticianRole(
+  role: string | null | undefined,
+): boolean {
+  return role === "logistician" || role === "manager";
+}
+
 export function isDriverUser(user: {
   role: string;
   isDriver: boolean;

@@ -1,10 +1,10 @@
 ---
 name: Radix jsdom verification limits
-description: Interpreting stalled Select interaction tests without confusing them with browser failures.
+description: Floating UI top-layer selectors recurse in jsdom; compatibility fix and teardown lifetime.
 ---
 
-Do not treat a stalled jsdom Radix Select interaction as proof of an application failure or as a passing check.
+For real Radix Popper tests in this jsdom environment, handle the exact selectors `:modal` and `:popover-open` as false without entering the native selector matcher. Preserve all other matching and keep the shim for the entire isolated jsdom realm.
 
-**Why:** Real Select interaction tests have stalled after opening or selecting a create-new option, even after DOM polyfills and keyboard interaction allowed a simple existing-value selection to pass. Lowering the test timeout did not reliably bound the run. A real-browser pass also found a genuine selection-reset bug in the same flow. Fixing that browser bug did not resolve the jsdom stalls, so do not conflate their causes or dismiss the unverified flow as merely a test-environment issue.
+**Why:** A CPU profile identified recursion through nwsapi matches/isFullscreen while Floating UI isTopLayer checks `:modal`. This starves timers, including Vitest timeouts. Pointer polyfills, keyboard changes and React act adjustments cannot fix it. jsdom has no native top layer, so false is the appropriate compatibility result. Restoring the original matcher in afterAll reintroduces the hang through queued positioning callbacks after tests have passed.
 
-**How to apply:** Bound the overall shell run, separate verified API/typing results from incomplete UI verification, and avoid repeating broad suites while investigating the same interaction. Use a focused real-browser check when confidence in the actual create flow is needed.
+**How to apply:** Keep this test-only; use real Radix interactions and bound the outer command with timeout plus kill-after. Distinguish this environment issue from the separate browser bug where a hidden select empty event cleared a newly created value; keep that behavioral regression test.

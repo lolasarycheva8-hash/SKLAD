@@ -4,6 +4,7 @@ import test from "node:test";
 
 import {
   createProductionDeliveryUploadCleanupDependencies,
+  DEFAULT_DELIVERY_UPLOAD_STORAGE_LIST_TIMEOUT_MS,
   DeliveryUploadStorageFinalizationTimeoutError,
   DeliveryUploadStorageListTimeoutError,
   finalizeDeliveryUploadStorageObject,
@@ -160,6 +161,59 @@ test("scheduler executes after initial delay and recursively schedules after com
   scheduler.stop();
 });
 
+test("scheduler retries failed coordinator runs without upload traffic and resets backoff", async () => {
+  const timers: Array<{ callback: () => void; delay: number; unref: () => void }> = [];
+  const config = { retentionHours: 24, intervalHours: 6, initialDelaySeconds: 60 };
+  let clock = 0;
+  let fail = true;
+  let runs = 0;
+  const coordinator = createDeliveryUploadCleanupCoordinator(config, {
+    runCleanup: async () => {
+      runs++;
+      if (fail) throw new DeliveryUploadStorageListTimeoutError(120_000);
+    },
+    logger,
+  }, () => clock);
+  let cleared = false;
+  const scheduler = startDeliveryUploadCleanupScheduler(config, {
+    runCleanup: () => coordinator.runIfDue(),
+    getNextDelayMs: () => coordinator.getNextDelayMs(),
+    logger,
+    setTimeout: (callback, delay) => {
+      const timer = { callback, delay, unref: () => {} };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout: () => { cleared = true; },
+  });
+  const fire = async () => {
+    const timer = timers.at(-1)!;
+    clock += timer.delay;
+    timer.callback();
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  for (const delay of [60_000, 120_000, 240_000, 480_000, 900_000, 900_000]) {
+    await fire();
+    assert.equal(timers.at(-1)!.delay, delay);
+  }
+  assert.equal(runs, 6);
+  fail = false;
+  await fire();
+  assert.equal(timers.at(-1)!.delay, 6 * 60 * 60 * 1000);
+  fail = true;
+  await fire();
+  assert.equal(timers.at(-1)!.delay, 60_000);
+  scheduler.stop();
+  assert.equal(cleared, true);
+  const stoppedRuns = runs;
+  await fire();
+  assert.equal(runs, stoppedRuns);
+});
+
+test("default listing deadline allows slow multi-page scans but remains bounded", () => {
+  assert.equal(DEFAULT_DELIVERY_UPLOAD_STORAGE_LIST_TIMEOUT_MS, 120_000);
+});
+
 test("scheduler does not queue a recurring run until the current run resolves", async () => {
   const timers: Array<{ callback: () => void; delay: number; unref: () => void }> = [];
   let resolveRun: (() => void) | undefined;
@@ -186,9 +240,8 @@ test("scheduler does not queue a recurring run until the current run resolves", 
   scheduler.stop();
 });
 
-test("live cleanup skips deletion when the global advisory lock is unavailable", async () => {
+test("live cleanup skips reconciliation when the global advisory lock is unavailable", async () => {
   let listed = false;
-  let deleted = false;
   const summary = await runLiveDeliveryUploadCleanup({
     db: {
       transaction: async (callback) => callback({
@@ -201,13 +254,10 @@ test("live cleanup skips deletion when the global advisory lock is unavailable",
       return [{ objectPath: "/objects/uploads/old", createdAt: new Date(0) }];
     },
     listReferencedObjectPaths: async () => [],
-    isObjectPathReferenced: async () => false,
-    deleteObject: async () => { deleted = true; return true; },
     logger,
   });
   assert.equal(summary, null);
   assert.equal(listed, false);
-  assert.equal(deleted, false);
 });
 
 test("global cleanup lock releases a healthy client exactly once", async () => {
@@ -440,124 +490,27 @@ test("global cleanup lock destroys the client when PostgreSQL does not confirm u
   assert.ok(harness.releases[0] instanceof Error);
 });
 
-test("live cleanup is automatic delete mode and continues after an object failure", async () => {
-  const deleted: string[] = [];
-  let executions = 0;
+test("live cleanup reports and preserves unregistered objects even when called in live mode", async () => {
   const summary = await runLiveDeliveryUploadCleanup({
     db: {
-      transaction: async (callback) => callback({
-        execute: async () => {
-          executions += 1;
-          return executions === 1 ? { rows: [{ acquired: true }] } : { rows: [] };
-        },
-      }),
+      transaction: async (callback) => callback({}),
     },
     runWithGlobalCleanupLock: async (callback) =>
       callback({
         transaction: async (transactionCallback: (transaction: any) => Promise<unknown>) =>
-          transactionCallback({
-            execute: async () => {
-              executions += 1;
-              return { rows: [] };
-            },
-          }),
+          transactionCallback({}),
       }),
     listUploads: async () => [
-      { objectPath: "/objects/uploads/fails", createdAt: new Date(0) },
-      { objectPath: "/objects/uploads/works", createdAt: new Date(0) },
+      { objectPath: "/objects/uploads/dev-unregistered", createdAt: new Date(0) },
+      { objectPath: "/objects/uploads/prod-delivery-act", createdAt: new Date(0) },
     ],
     listReferencedObjectPaths: async () => [],
-    isObjectPathReferenced: async () => false,
-    deleteObject: async (path) => {
-      if (path.endsWith("fails")) throw new Error("storage unavailable");
-      deleted.push(path);
-      return true;
-    },
     logger,
   });
-  assert.equal(summary?.failed, 1);
-  assert.equal(summary?.deleted, 1);
-  assert.deepEqual(deleted, ["/objects/uploads/works"]);
-  assert.ok(loggerEvents.some((event) => event.level === "error"));
-});
-
-test("live cleanup production logs keep storage failure reasons without private paths", async () => {
-  const previousNodeEnvironment = process.env.NODE_ENV;
-  process.env.NODE_ENV = "production";
-  const { createLogger } = await import("./logger.ts");
-  process.env.NODE_ENV = previousNodeEnvironment;
-  const lines: string[] = [];
-  const destination = new Writable({
-    write(chunk, _encoding, callback) {
-      lines.push(String(chunk));
-      callback();
-    },
-  });
-  const actualLogger = createLogger(
-    {
-      NODE_ENV: "production",
-      LOG_LEVEL: "debug",
-      PRIVATE_OBJECT_DIR: "/private-bucket/customer-files",
-    },
-    destination,
-  );
-  const privateObjectPath =
-    "/objects/uploads/customer's report: final (signed).pdf";
-  let executions = 0;
-  const previousPrivateObjectDir = process.env.PRIVATE_OBJECT_DIR;
-  process.env.PRIVATE_OBJECT_DIR = "/private-bucket/customer-files";
-
-  const summary = await runLiveDeliveryUploadCleanup({
-      db: {
-        transaction: async (callback) =>
-          callback({
-            execute: async () => {
-              executions += 1;
-              return executions === 1
-                ? { rows: [{ acquired: true }] }
-                : { rows: [] };
-            },
-          }),
-      },
-      runWithGlobalCleanupLock: async (callback) =>
-        callback({
-          transaction: async (
-            transactionCallback: (transaction: any) => Promise<unknown>,
-          ) =>
-            transactionCallback({
-              execute: async () => {
-                executions += 1;
-                return { rows: [] };
-              },
-            }),
-        }),
-      listUploads: async () => [
-        { objectPath: privateObjectPath, createdAt: new Date(0) },
-      ],
-      listReferencedObjectPaths: async () => [],
-      isObjectPathReferenced: async () => false,
-      deleteObject: async () => {
-        throw new Error(
-        `access denied while deleting https://storage.googleapis.com/private-bucket/customer-files/uploads/customer's report: final (signed).pdf`,
-        );
-      },
-      logger: actualLogger,
-    }).finally(() => {
-      if (previousPrivateObjectDir === undefined) {
-        delete process.env.PRIVATE_OBJECT_DIR;
-      } else {
-        process.env.PRIVATE_OBJECT_DIR = previousPrivateObjectDir;
-      }
-    });
-
-  assert.equal(summary?.failed, 1);
-  const output = lines.join("");
-  assert.match(output, /access denied while deleting/);
-  assert.match(output, /\[PRIVATE_OBJECT_PATH\]/);
-  assert.doesNotMatch(
-    output,
-    /customer's|final \(signed\)|private-bucket|customer-files/,
-  );
+  assert.equal(summary?.candidates, 2);
+  assert.equal(summary?.preserved, 2);
+  assert.equal(summary?.failed, 0);
+  assert.equal(summary?.deleted, 0);
 });
 
 test("production logs redact percent-encoded private upload paths without hiding the Storage error", async () => {
@@ -614,8 +567,7 @@ test("production logs redact percent-encoded private upload paths without hiding
   });
 });
 
-test("live cleanup never deletes an old object referenced during its exact recheck", async () => {
-  let deleted = false;
+test("live cleanup does not consult a single-database recheck before preserving a candidate", async () => {
   let executions = 0;
   const summary = await runLiveDeliveryUploadCleanup({
     db: {
@@ -638,13 +590,11 @@ test("live cleanup never deletes an old object referenced during its exact reche
       }),
     listUploads: async () => [{ objectPath: "/objects/uploads/referenced", createdAt: new Date(0) }],
     listReferencedObjectPaths: async () => [],
-    isObjectPathReferenced: async () => true,
-    deleteObject: async () => { deleted = true; return true; },
     logger,
   });
-  assert.equal(summary?.raceSkipped, 1);
+  assert.equal(summary?.preserved, 1);
+  assert.equal(summary?.raceSkipped, 0);
   assert.equal(summary?.deleted, 0);
-  assert.equal(deleted, false);
 });
 
 test("automatic cleanup lock skip does not overwrite the previous status", async () => {
@@ -702,6 +652,7 @@ test("automatic cleanup status keeps the last success after partial and total fa
     tooYoung: 0,
     unknownAge: 0,
     candidates: 3,
+    preserved: 0,
     deleted: 3,
     resumedPhotoDeletions: 1,
     resumedDeliveryDeletions: 1,
@@ -715,6 +666,7 @@ test("automatic cleanup status keeps the last success after partial and total fa
     tooYoung: 0,
     unknownAge: 0,
     candidates: 3,
+    preserved: 0,
     deleted: 2,
     resumedPhotoDeletions: 1,
     resumedDeliveryDeletions: 0,

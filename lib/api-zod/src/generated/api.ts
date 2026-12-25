@@ -7,6 +7,349 @@
  */
 import * as zod from "zod";
 
+export const reviewDeliveryScheduleBodyMonthRegExp = new RegExp(
+  "^\\d{4}-(0[1-9]|1[0-2])$",
+);
+export const reviewDeliveryScheduleBodyRowsItemRowMin = 2;
+
+export const reviewDeliveryScheduleBodyRowsItemSiteNameMax = 500;
+
+export const reviewDeliveryScheduleBodyRowsItemDriverNameMax = 500;
+
+export const reviewDeliveryScheduleBodyRowsMax = 10000;
+
+export const ReviewDeliveryScheduleBody = zod.object({
+  month: zod.string().regex(reviewDeliveryScheduleBodyMonthRegExp),
+  rows: zod
+    .array(
+      zod.object({
+        row: zod.number().min(reviewDeliveryScheduleBodyRowsItemRowMin),
+        siteName: zod
+          .string()
+          .max(reviewDeliveryScheduleBodyRowsItemSiteNameMax),
+        driverName: zod
+          .string()
+          .max(reviewDeliveryScheduleBodyRowsItemDriverNameMax),
+        plannedDate: zod
+          .string()
+          .nullable()
+          .describe(
+            "ISO-дата, null для пустой ячейки; некорректная строка будет отмечена в отчёте",
+          ),
+      }),
+    )
+    .min(1)
+    .max(reviewDeliveryScheduleBodyRowsMax),
+  fingerprint: zod.string().optional(),
+  selectedRows: zod.array(zod.number()).optional(),
+});
+
+export const ReviewDeliveryScheduleResponse = zod.object({
+  fingerprint: zod.string(),
+  updated: zod.number(),
+  created: zod.number(),
+  rows: zod.array(
+    zod.object({
+      row: zod.number(),
+      siteName: zod.string(),
+      status: zod.enum([
+        "update",
+        "create",
+        "unchanged",
+        "protected",
+        "conflict",
+      ]),
+      reason: zod.string(),
+      oldDate: zod.string().nullable(),
+      newDate: zod.string().nullable(),
+      oldDriver: zod.string(),
+      newDriver: zod.string(),
+    }),
+  ),
+});
+
+/**
+ * @summary List inventory records (admin only)
+ */
+export const ListInventoryRecordsQueryParams = zod.object({
+  kind: zod.enum(["equipment", "consumables", "spare_parts"]).optional(),
+  siteId: zod.coerce.string().uuid().optional(),
+});
+
+export const ListInventoryRecordsResponseItem = zod.object({
+  id: zod.string().uuid(),
+  kind: zod.enum(["equipment", "consumables", "spare_parts"]),
+  name: zod.string(),
+  type: zod.string().nullable(),
+  model: zod.string().nullable(),
+  inventoryNumber: zod.string().nullable(),
+  sku: zod.string().nullable(),
+  quantity: zod.number(),
+  unit: zod.string(),
+  condition: zod.string(),
+  status: zod.string(),
+  siteId: zod.string().uuid().nullable(),
+  notes: zod.string().nullable(),
+});
+export const ListInventoryRecordsResponse = zod.array(
+  ListInventoryRecordsResponseItem,
+);
+
+/**
+ * @summary Create an inventory record (admin only)
+ */
+export const createInventoryRecordBodyNameMax = 300;
+
+export const createInventoryRecordBodyTypeMax = 300;
+
+export const createInventoryRecordBodyModelMax = 300;
+
+export const createInventoryRecordBodyInventoryNumberMax = 100;
+
+export const createInventoryRecordBodySkuMax = 100;
+
+export const createInventoryRecordBodyQuantityMin = 0;
+export const createInventoryRecordBodyQuantityMax = 1000000000;
+
+export const createInventoryRecordBodyUnitMax = 50;
+
+export const createInventoryRecordBodyConditionMax = 100;
+
+export const createInventoryRecordBodyStatusMax = 100;
+
+export const createInventoryRecordBodyNotesMax = 10000;
+
+export const CreateInventoryRecordBody = zod
+  .object({
+    kind: zod.enum(["equipment", "consumables", "spare_parts"]),
+    name: zod.string().min(1).max(createInventoryRecordBodyNameMax),
+    type: zod.string().max(createInventoryRecordBodyTypeMax).nullish(),
+    model: zod.string().max(createInventoryRecordBodyModelMax).nullish(),
+    inventoryNumber: zod
+      .string()
+      .min(1)
+      .max(createInventoryRecordBodyInventoryNumberMax)
+      .nullish(),
+    sku: zod.string().min(1).max(createInventoryRecordBodySkuMax).nullish(),
+    quantity: zod
+      .number()
+      .min(createInventoryRecordBodyQuantityMin)
+      .max(createInventoryRecordBodyQuantityMax),
+    unit: zod.string().min(1).max(createInventoryRecordBodyUnitMax),
+    condition: zod.string().min(1).max(createInventoryRecordBodyConditionMax),
+    status: zod.string().min(1).max(createInventoryRecordBodyStatusMax),
+    siteId: zod.string().uuid().nullish(),
+    notes: zod.string().max(createInventoryRecordBodyNotesMax).nullish(),
+  })
+  .describe(
+    "Equipment requires inventoryNumber and quantity exactly 1. Consumables and spare parts require sku. Archived sites cannot be assigned.",
+  );
+
+export const CreateInventoryRecordResponse = zod.object({
+  id: zod.string().uuid(),
+  kind: zod.enum(["equipment", "consumables", "spare_parts"]),
+  name: zod.string(),
+  type: zod.string().nullable(),
+  model: zod.string().nullable(),
+  inventoryNumber: zod.string().nullable(),
+  sku: zod.string().nullable(),
+  quantity: zod.number(),
+  unit: zod.string(),
+  condition: zod.string(),
+  status: zod.string(),
+  siteId: zod.string().uuid().nullable(),
+  notes: zod.string().nullable(),
+});
+
+/**
+ * Equipment identifiers are globally unique; SKU is unique per kind. Identifiers are trimmed and compared case-insensitively. Any invalid or duplicate row rejects the entire batch.
+ * @summary Atomically create inventory records without overwriting (admin only)
+ */
+export const bulkCreateInventoryRecordsBodyRowsItemNameMax = 300;
+
+export const bulkCreateInventoryRecordsBodyRowsItemTypeMax = 300;
+
+export const bulkCreateInventoryRecordsBodyRowsItemModelMax = 300;
+
+export const bulkCreateInventoryRecordsBodyRowsItemInventoryNumberMax = 100;
+
+export const bulkCreateInventoryRecordsBodyRowsItemSkuMax = 100;
+
+export const bulkCreateInventoryRecordsBodyRowsItemQuantityMin = 0;
+export const bulkCreateInventoryRecordsBodyRowsItemQuantityMax = 1000000000;
+
+export const bulkCreateInventoryRecordsBodyRowsItemUnitMax = 50;
+
+export const bulkCreateInventoryRecordsBodyRowsItemConditionMax = 100;
+
+export const bulkCreateInventoryRecordsBodyRowsItemStatusMax = 100;
+
+export const bulkCreateInventoryRecordsBodyRowsItemNotesMax = 10000;
+
+export const bulkCreateInventoryRecordsBodyRowsMax = 1000;
+
+export const BulkCreateInventoryRecordsBody = zod.object({
+  rows: zod
+    .array(
+      zod
+        .object({
+          kind: zod.enum(["equipment", "consumables", "spare_parts"]),
+          name: zod
+            .string()
+            .min(1)
+            .max(bulkCreateInventoryRecordsBodyRowsItemNameMax),
+          type: zod
+            .string()
+            .max(bulkCreateInventoryRecordsBodyRowsItemTypeMax)
+            .nullish(),
+          model: zod
+            .string()
+            .max(bulkCreateInventoryRecordsBodyRowsItemModelMax)
+            .nullish(),
+          inventoryNumber: zod
+            .string()
+            .min(1)
+            .max(bulkCreateInventoryRecordsBodyRowsItemInventoryNumberMax)
+            .nullish(),
+          sku: zod
+            .string()
+            .min(1)
+            .max(bulkCreateInventoryRecordsBodyRowsItemSkuMax)
+            .nullish(),
+          quantity: zod
+            .number()
+            .min(bulkCreateInventoryRecordsBodyRowsItemQuantityMin)
+            .max(bulkCreateInventoryRecordsBodyRowsItemQuantityMax),
+          unit: zod
+            .string()
+            .min(1)
+            .max(bulkCreateInventoryRecordsBodyRowsItemUnitMax),
+          condition: zod
+            .string()
+            .min(1)
+            .max(bulkCreateInventoryRecordsBodyRowsItemConditionMax),
+          status: zod
+            .string()
+            .min(1)
+            .max(bulkCreateInventoryRecordsBodyRowsItemStatusMax),
+          siteId: zod.string().uuid().nullish(),
+          notes: zod
+            .string()
+            .max(bulkCreateInventoryRecordsBodyRowsItemNotesMax)
+            .nullish(),
+        })
+        .describe(
+          "Equipment requires inventoryNumber and quantity exactly 1. Consumables and spare parts require sku. Archived sites cannot be assigned.",
+        ),
+    )
+    .min(1)
+    .max(bulkCreateInventoryRecordsBodyRowsMax),
+});
+
+export const BulkCreateInventoryRecordsResponse = zod.object({
+  records: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      kind: zod.enum(["equipment", "consumables", "spare_parts"]),
+      name: zod.string(),
+      type: zod.string().nullable(),
+      model: zod.string().nullable(),
+      inventoryNumber: zod.string().nullable(),
+      sku: zod.string().nullable(),
+      quantity: zod.number(),
+      unit: zod.string(),
+      condition: zod.string(),
+      status: zod.string(),
+      siteId: zod.string().uuid().nullable(),
+      notes: zod.string().nullable(),
+    }),
+  ),
+  created: zod.number(),
+});
+
+/**
+ * @summary Update inventory record; kind is immutable (admin only)
+ */
+export const UpdateInventoryRecordParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const updateInventoryRecordBodyNameMax = 300;
+
+export const updateInventoryRecordBodyTypeMax = 300;
+
+export const updateInventoryRecordBodyModelMax = 300;
+
+export const updateInventoryRecordBodyInventoryNumberMax = 100;
+
+export const updateInventoryRecordBodySkuMax = 100;
+
+export const updateInventoryRecordBodyQuantityMin = 0;
+export const updateInventoryRecordBodyQuantityMax = 1000000000;
+
+export const updateInventoryRecordBodyUnitMax = 50;
+
+export const updateInventoryRecordBodyConditionMax = 100;
+
+export const updateInventoryRecordBodyStatusMax = 100;
+
+export const updateInventoryRecordBodyNotesMax = 10000;
+
+export const UpdateInventoryRecordBody = zod.object({
+  name: zod.string().min(1).max(updateInventoryRecordBodyNameMax).optional(),
+  type: zod.string().max(updateInventoryRecordBodyTypeMax).nullish(),
+  model: zod.string().max(updateInventoryRecordBodyModelMax).nullish(),
+  inventoryNumber: zod
+    .string()
+    .min(1)
+    .max(updateInventoryRecordBodyInventoryNumberMax)
+    .nullish(),
+  sku: zod.string().min(1).max(updateInventoryRecordBodySkuMax).nullish(),
+  quantity: zod
+    .number()
+    .min(updateInventoryRecordBodyQuantityMin)
+    .max(updateInventoryRecordBodyQuantityMax)
+    .optional(),
+  unit: zod.string().min(1).max(updateInventoryRecordBodyUnitMax).optional(),
+  condition: zod
+    .string()
+    .min(1)
+    .max(updateInventoryRecordBodyConditionMax)
+    .optional(),
+  status: zod
+    .string()
+    .min(1)
+    .max(updateInventoryRecordBodyStatusMax)
+    .optional(),
+  siteId: zod.string().uuid().nullish(),
+  notes: zod.string().max(updateInventoryRecordBodyNotesMax).nullish(),
+});
+
+export const UpdateInventoryRecordResponse = zod.object({
+  id: zod.string().uuid(),
+  kind: zod.enum(["equipment", "consumables", "spare_parts"]),
+  name: zod.string(),
+  type: zod.string().nullable(),
+  model: zod.string().nullable(),
+  inventoryNumber: zod.string().nullable(),
+  sku: zod.string().nullable(),
+  quantity: zod.number(),
+  unit: zod.string(),
+  condition: zod.string(),
+  status: zod.string(),
+  siteId: zod.string().uuid().nullable(),
+  notes: zod.string().nullable(),
+});
+
+/**
+ * @summary Delete inventory record (admin only)
+ */
+export const DeleteInventoryRecordParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const DeleteInventoryRecordResponse = zod.void();
+
 /**
  * Returns server health status
  * @summary Health check
@@ -129,46 +472,52 @@ export const CreateProductResponse = zod.object({
 });
 
 /**
- * @summary Create multiple products at once (импорт из Excel), upsert by sku
+ * @summary Atomic product import, match by SKU or unambiguous name when SKU is blank
  */
+
 export const CreateProductsBulkBody = zod.object({
-  items: zod.array(
-    zod.object({
-      name: zod.string(),
-      sku: zod.string(),
-      unit: zod.string(),
-      purchasePrice: zod.number().optional(),
-      price: zod.number(),
-      categoryId: zod.string().nullish(),
-      minStock: zod.number().optional(),
-      supplier: zod.string().nullish(),
-      supplierContact: zod.string().nullish(),
-      initialStock: zod.number().optional(),
-    }),
-  ),
+  items: zod
+    .array(
+      zod.object({
+        name: zod.string(),
+        sku: zod.string(),
+        unit: zod.string(),
+        purchasePrice: zod.number().optional(),
+        price: zod.number(),
+        categoryId: zod.string().nullish(),
+        minStock: zod.number().optional(),
+        supplier: zod.string().nullish(),
+        supplierContact: zod.string().nullish(),
+        initialStock: zod.number().optional(),
+      }),
+    )
+    .min(1),
 });
 
-export const CreateProductsBulkResponseItem = zod.object({
-  id: zod.string(),
-  name: zod.string(),
-  sku: zod.string(),
-  unit: zod.string().describe("Unit of measure, e.g. шт, кг, л"),
-  purchasePrice: zod.number().describe("Закупочная цена"),
-  price: zod.number().describe("Продажная цена"),
-  categoryId: zod.string().nullish(),
-  categoryName: zod.string().nullish(),
-  currentStock: zod.number(),
-  minStock: zod
-    .number()
-    .describe("Minimum stock threshold for low-stock alerts"),
-  supplier: zod.string().nullable().describe("Поставщик"),
-  supplierContact: zod.string().nullable().describe("Контакт поставщика"),
-  isLowStock: zod.boolean().describe("currentStock < 30% of minStock"),
-  createdAt: zod.coerce.date(),
+export const CreateProductsBulkResponse = zod.object({
+  products: zod.array(
+    zod.object({
+      id: zod.string(),
+      name: zod.string(),
+      sku: zod.string(),
+      unit: zod.string().describe("Unit of measure, e.g. шт, кг, л"),
+      purchasePrice: zod.number().describe("Закупочная цена"),
+      price: zod.number().describe("Продажная цена"),
+      categoryId: zod.string().nullish(),
+      categoryName: zod.string().nullish(),
+      currentStock: zod.number(),
+      minStock: zod
+        .number()
+        .describe("Minimum stock threshold for low-stock alerts"),
+      supplier: zod.string().nullable().describe("Поставщик"),
+      supplierContact: zod.string().nullable().describe("Контакт поставщика"),
+      isLowStock: zod.boolean().describe("currentStock < 30% of minStock"),
+      createdAt: zod.coerce.date(),
+    }),
+  ),
+  created: zod.number(),
+  updated: zod.number(),
 });
-export const CreateProductsBulkResponse = zod.array(
-  CreateProductsBulkResponseItem,
-);
 
 /**
  * @summary Get a product by id
@@ -541,6 +890,10 @@ export const ListSitesResponseItem = zod.object({
     .describe("Стабильная обязательная связь с клиентом"),
   manager: zod.string().describe("Закреплённый менеджер"),
   managerContact: zod.string().describe("Контакт менеджера"),
+  storeCode: zod
+    .string()
+    .nullish()
+    .describe("Код магазина (уникальный, используется внешними интеграциями)"),
   director: zod.string().describe("Закреплённый руководитель"),
   project: zod.string().describe("Закреплённый проект"),
   driverUserId: zod
@@ -553,6 +906,12 @@ export const ListSitesResponseItem = zod.object({
     .string()
     .describe(
       "Тип поставки (из справочника delivery_types; может быть пустым)",
+    ),
+  serviceMode: zod
+    .enum(["monthly", "additional_only"])
+    .optional()
+    .describe(
+      "Формат обслуживания объекта, независимый от типа отдельной доставки",
     ),
   features: zod
     .string()
@@ -592,6 +951,7 @@ export const ListSitesResponse = zod.array(ListSitesResponseItem);
 /**
  * @summary Create a serviced site
  */
+export const createSiteBodyOneStoreCodeMax = 64;
 
 export const createSiteBodyTwoCustomerRegExp = new RegExp(".*\\S.*");
 
@@ -603,10 +963,21 @@ export const CreateSiteBody = zod
     clientId: zod.string().uuid(),
     manager: zod.string(),
     managerContact: zod.string().optional(),
+    storeCode: zod
+      .string()
+      .max(createSiteBodyOneStoreCodeMax)
+      .nullish()
+      .describe("Код магазина; пустая строка или null очищает значение"),
     director: zod.string(),
     project: zod.string(),
     driverUserId: zod.string().uuid().nullish(),
     deliveryType: zod.string().optional(),
+    serviceMode: zod
+      .enum(["monthly", "additional_only"])
+      .optional()
+      .describe(
+        "Формат обслуживания объекта, независимый от типа отдельной доставки",
+      ),
     features: zod.string().optional(),
   })
   .and(
@@ -640,6 +1011,10 @@ export const CreateSiteResponse = zod.object({
     .describe("Стабильная обязательная связь с клиентом"),
   manager: zod.string().describe("Закреплённый менеджер"),
   managerContact: zod.string().describe("Контакт менеджера"),
+  storeCode: zod
+    .string()
+    .nullish()
+    .describe("Код магазина (уникальный, используется внешними интеграциями)"),
   director: zod.string().describe("Закреплённый руководитель"),
   project: zod.string().describe("Закреплённый проект"),
   driverUserId: zod
@@ -652,6 +1027,12 @@ export const CreateSiteResponse = zod.object({
     .string()
     .describe(
       "Тип поставки (из справочника delivery_types; может быть пустым)",
+    ),
+  serviceMode: zod
+    .enum(["monthly", "additional_only"])
+    .optional()
+    .describe(
+      "Формат обслуживания объекта, независимый от типа отдельной доставки",
     ),
   features: zod
     .string()
@@ -690,6 +1071,8 @@ export const CreateSiteResponse = zod.object({
 /**
  * @summary Create multiple sites at once (импорт из Excel), upsert by name
  */
+export const createSitesBulkBodyItemsItemOneStoreCodeMax = 64;
+
 export const CreateSitesBulkBody = zod.object({
   items: zod.array(
     zod
@@ -700,10 +1083,21 @@ export const CreateSitesBulkBody = zod.object({
         clientId: zod.string().uuid(),
         manager: zod.string(),
         managerContact: zod.string().optional(),
+        storeCode: zod
+          .string()
+          .max(createSitesBulkBodyItemsItemOneStoreCodeMax)
+          .nullish()
+          .describe("Код магазина; пустая строка или null очищает значение"),
         director: zod.string(),
         project: zod.string(),
         driverUserId: zod.string().uuid().nullish(),
         deliveryType: zod.string().optional(),
+        serviceMode: zod
+          .enum(["monthly", "additional_only"])
+          .optional()
+          .describe(
+            "Формат обслуживания объекта, независимый от типа отдельной доставки",
+          ),
         features: zod.string().optional(),
       })
       .and(
@@ -737,6 +1131,10 @@ export const CreateSitesBulkResponseItem = zod.object({
     .describe("Стабильная обязательная связь с клиентом"),
   manager: zod.string().describe("Закреплённый менеджер"),
   managerContact: zod.string().describe("Контакт менеджера"),
+  storeCode: zod
+    .string()
+    .nullish()
+    .describe("Код магазина (уникальный, используется внешними интеграциями)"),
   director: zod.string().describe("Закреплённый руководитель"),
   project: zod.string().describe("Закреплённый проект"),
   driverUserId: zod
@@ -749,6 +1147,12 @@ export const CreateSitesBulkResponseItem = zod.object({
     .string()
     .describe(
       "Тип поставки (из справочника delivery_types; может быть пустым)",
+    ),
+  serviceMode: zod
+    .enum(["monthly", "additional_only"])
+    .optional()
+    .describe(
+      "Формат обслуживания объекта, независимый от типа отдельной доставки",
     ),
   features: zod
     .string()
@@ -819,6 +1223,12 @@ export const ListSiteChangeRequestsResponseItem = zod.object({
       project: zod.string().optional(),
       driverUserId: zod.string().uuid().nullish(),
       deliveryType: zod.string().optional(),
+      serviceMode: zod
+        .enum(["monthly", "additional_only"])
+        .optional()
+        .describe(
+          "Формат обслуживания объекта, независимый от типа отдельной доставки",
+        ),
     }),
   ]),
   originalPayload: zod.union([
@@ -840,6 +1250,12 @@ export const ListSiteChangeRequestsResponseItem = zod.object({
       project: zod.string().optional(),
       driverUserId: zod.string().uuid().nullish(),
       deliveryType: zod.string().optional(),
+      serviceMode: zod
+        .enum(["monthly", "additional_only"])
+        .optional()
+        .describe(
+          "Формат обслуживания объекта, независимый от типа отдельной доставки",
+        ),
     }),
   ]),
   status: zod.enum(["pending", "approved", "rejected"]),
@@ -872,6 +1288,12 @@ export const CreateSiteChangeRequestBody = zod.object({
   project: zod.string().optional(),
   driverUserId: zod.string().uuid().nullish(),
   deliveryType: zod.string().optional(),
+  serviceMode: zod
+    .enum(["monthly", "additional_only"])
+    .optional()
+    .describe(
+      "Формат обслуживания объекта, независимый от типа отдельной доставки",
+    ),
 });
 
 export const CreateSiteChangeRequestResponse = zod.object({
@@ -901,6 +1323,12 @@ export const CreateSiteChangeRequestResponse = zod.object({
       project: zod.string().optional(),
       driverUserId: zod.string().uuid().nullish(),
       deliveryType: zod.string().optional(),
+      serviceMode: zod
+        .enum(["monthly", "additional_only"])
+        .optional()
+        .describe(
+          "Формат обслуживания объекта, независимый от типа отдельной доставки",
+        ),
     }),
   ]),
   originalPayload: zod.union([
@@ -922,6 +1350,12 @@ export const CreateSiteChangeRequestResponse = zod.object({
       project: zod.string().optional(),
       driverUserId: zod.string().uuid().nullish(),
       deliveryType: zod.string().optional(),
+      serviceMode: zod
+        .enum(["monthly", "additional_only"])
+        .optional()
+        .describe(
+          "Формат обслуживания объекта, независимый от типа отдельной доставки",
+        ),
     }),
   ]),
   status: zod.enum(["pending", "approved", "rejected"]),
@@ -962,6 +1396,10 @@ export const UpdateSiteFeaturesResponse = zod.object({
     .describe("Стабильная обязательная связь с клиентом"),
   manager: zod.string().describe("Закреплённый менеджер"),
   managerContact: zod.string().describe("Контакт менеджера"),
+  storeCode: zod
+    .string()
+    .nullish()
+    .describe("Код магазина (уникальный, используется внешними интеграциями)"),
   director: zod.string().describe("Закреплённый руководитель"),
   project: zod.string().describe("Закреплённый проект"),
   driverUserId: zod
@@ -974,6 +1412,12 @@ export const UpdateSiteFeaturesResponse = zod.object({
     .string()
     .describe(
       "Тип поставки (из справочника delivery_types; может быть пустым)",
+    ),
+  serviceMode: zod
+    .enum(["monthly", "additional_only"])
+    .optional()
+    .describe(
+      "Формат обслуживания объекта, независимый от типа отдельной доставки",
     ),
   features: zod
     .string()
@@ -1043,6 +1487,12 @@ export const ApproveSiteChangeRequestResponse = zod.object({
       project: zod.string().optional(),
       driverUserId: zod.string().uuid().nullish(),
       deliveryType: zod.string().optional(),
+      serviceMode: zod
+        .enum(["monthly", "additional_only"])
+        .optional()
+        .describe(
+          "Формат обслуживания объекта, независимый от типа отдельной доставки",
+        ),
     }),
   ]),
   originalPayload: zod.union([
@@ -1064,6 +1514,12 @@ export const ApproveSiteChangeRequestResponse = zod.object({
       project: zod.string().optional(),
       driverUserId: zod.string().uuid().nullish(),
       deliveryType: zod.string().optional(),
+      serviceMode: zod
+        .enum(["monthly", "additional_only"])
+        .optional()
+        .describe(
+          "Формат обслуживания объекта, независимый от типа отдельной доставки",
+        ),
     }),
   ]),
   status: zod.enum(["pending", "approved", "rejected"]),
@@ -1108,6 +1564,12 @@ export const RejectSiteChangeRequestResponse = zod.object({
       project: zod.string().optional(),
       driverUserId: zod.string().uuid().nullish(),
       deliveryType: zod.string().optional(),
+      serviceMode: zod
+        .enum(["monthly", "additional_only"])
+        .optional()
+        .describe(
+          "Формат обслуживания объекта, независимый от типа отдельной доставки",
+        ),
     }),
   ]),
   originalPayload: zod.union([
@@ -1129,6 +1591,12 @@ export const RejectSiteChangeRequestResponse = zod.object({
       project: zod.string().optional(),
       driverUserId: zod.string().uuid().nullish(),
       deliveryType: zod.string().optional(),
+      serviceMode: zod
+        .enum(["monthly", "additional_only"])
+        .optional()
+        .describe(
+          "Формат обслуживания объекта, независимый от типа отдельной доставки",
+        ),
     }),
   ]),
   status: zod.enum(["pending", "approved", "rejected"]),
@@ -1165,6 +1633,10 @@ export const GetSiteResponse = zod.object({
     .describe("Стабильная обязательная связь с клиентом"),
   manager: zod.string().describe("Закреплённый менеджер"),
   managerContact: zod.string().describe("Контакт менеджера"),
+  storeCode: zod
+    .string()
+    .nullish()
+    .describe("Код магазина (уникальный, используется внешними интеграциями)"),
   director: zod.string().describe("Закреплённый руководитель"),
   project: zod.string().describe("Закреплённый проект"),
   driverUserId: zod
@@ -1177,6 +1649,12 @@ export const GetSiteResponse = zod.object({
     .string()
     .describe(
       "Тип поставки (из справочника delivery_types; может быть пустым)",
+    ),
+  serviceMode: zod
+    .enum(["monthly", "additional_only"])
+    .optional()
+    .describe(
+      "Формат обслуживания объекта, независимый от типа отдельной доставки",
     ),
   features: zod
     .string()
@@ -1219,6 +1697,8 @@ export const UpdateSiteParams = zod.object({
   id: zod.coerce.string(),
 });
 
+export const updateSiteBodyStoreCodeMax = 64;
+
 export const UpdateSiteBody = zod.object({
   name: zod.string().optional(),
   address: zod.string().optional(),
@@ -1227,10 +1707,21 @@ export const UpdateSiteBody = zod.object({
   clientId: zod.string().uuid(),
   manager: zod.string().optional(),
   managerContact: zod.string().optional(),
+  storeCode: zod
+    .string()
+    .max(updateSiteBodyStoreCodeMax)
+    .nullish()
+    .describe("Код магазина; пустая строка или null очищает значение"),
   director: zod.string().optional(),
   project: zod.string().optional(),
   driverUserId: zod.string().uuid().nullish(),
   deliveryType: zod.string().optional(),
+  serviceMode: zod
+    .enum(["monthly", "additional_only"])
+    .optional()
+    .describe(
+      "Формат обслуживания объекта, независимый от типа отдельной доставки",
+    ),
   features: zod.string().optional(),
 });
 
@@ -1253,6 +1744,10 @@ export const UpdateSiteResponse = zod.object({
     .describe("Стабильная обязательная связь с клиентом"),
   manager: zod.string().describe("Закреплённый менеджер"),
   managerContact: zod.string().describe("Контакт менеджера"),
+  storeCode: zod
+    .string()
+    .nullish()
+    .describe("Код магазина (уникальный, используется внешними интеграциями)"),
   director: zod.string().describe("Закреплённый руководитель"),
   project: zod.string().describe("Закреплённый проект"),
   driverUserId: zod
@@ -1265,6 +1760,12 @@ export const UpdateSiteResponse = zod.object({
     .string()
     .describe(
       "Тип поставки (из справочника delivery_types; может быть пустым)",
+    ),
+  serviceMode: zod
+    .enum(["monthly", "additional_only"])
+    .optional()
+    .describe(
+      "Формат обслуживания объекта, независимый от типа отдельной доставки",
     ),
   features: zod
     .string()
@@ -1312,24 +1813,51 @@ export const DeleteSiteResponse = zod.void();
 /**
  * @summary List delivery schedule entries
  */
+export const listDeliveriesQueryMonthMin = 7;
+export const listDeliveriesQueryMonthMax = 7;
+
+export const listDeliveriesQueryMonthRegExp = new RegExp(
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
+);
+export const listDeliveriesQueryDateFromMin = 10;
+export const listDeliveriesQueryDateFromMax = 10;
+
+export const listDeliveriesQueryDateFromRegExp = new RegExp(
+  "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$",
+);
+export const listDeliveriesQueryDateToMin = 10;
+export const listDeliveriesQueryDateToMax = 10;
+
+export const listDeliveriesQueryDateToRegExp = new RegExp(
+  "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$",
+);
 export const listDeliveriesQueryArchivedDefault = false;
 
 export const ListDeliveriesQueryParams = zod.object({
   month: zod.coerce
     .string()
+    .min(listDeliveriesQueryMonthMin)
+    .max(listDeliveriesQueryMonthMax)
+    .regex(listDeliveriesQueryMonthRegExp)
     .optional()
     .describe("Filter by month, format YYYY-MM"),
   dateFrom: zod.coerce
     .string()
+    .min(listDeliveriesQueryDateFromMin)
+    .max(listDeliveriesQueryDateFromMax)
+    .regex(listDeliveriesQueryDateFromRegExp)
     .optional()
     .describe(
-      "Filter deliveries with plannedDate >= dateFrom (format YYYY-MM-DD). Takes precedence over month when provided.",
+      "Filter deliveries with plannedDate >= dateFrom (valid calendar date YYYY-MM-DD). Takes precedence over month when provided.",
     ),
   dateTo: zod.coerce
     .string()
+    .min(listDeliveriesQueryDateToMin)
+    .max(listDeliveriesQueryDateToMax)
+    .regex(listDeliveriesQueryDateToRegExp)
     .optional()
     .describe(
-      "Filter deliveries with plannedDate <= dateTo (format YYYY-MM-DD). Takes precedence over month when provided.",
+      "Filter deliveries with plannedDate <= dateTo (valid calendar date YYYY-MM-DD). Takes precedence over month when provided.",
     ),
   siteId: zod.coerce.string().optional(),
   driverUserId: zod.coerce.string().optional(),
@@ -1342,8 +1870,11 @@ export const ListDeliveriesQueryParams = zod.object({
     ),
 });
 
-export const listDeliveriesResponseScheduleMonthRegExp = new RegExp(
-  "^\\d{4}-(0[1-9]|1[0-2])$",
+export const listDeliveriesResponseScheduleMonthOneMin = 7;
+export const listDeliveriesResponseScheduleMonthOneMax = 7;
+
+export const listDeliveriesResponseScheduleMonthOneRegExp = new RegExp(
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
 );
 export const listDeliveriesResponseAdditionalOrderItemsItemQuantityExclusiveMin = 0;
 
@@ -1352,6 +1883,10 @@ export const ListDeliveriesResponseItem = zod.object({
   siteId: zod.string(),
   siteName: zod.string(),
   siteAddress: zod.string(),
+  tradeNetworkName: zod
+    .string()
+    .nullish()
+    .describe("Торговая сеть из торгового названия объекта, не клиент-юрлицо"),
   clientId: zod
     .string()
     .uuid()
@@ -1394,9 +1929,15 @@ export const ListDeliveriesResponseItem = zod.object({
       "Тип поставки для этой доставки; null означает использовать значение объекта",
     ),
   scheduleMonth: zod
-    .string()
-    .regex(listDeliveriesResponseScheduleMonthRegExp)
-    .nullable()
+    .union([
+      zod
+        .string()
+        .min(listDeliveriesResponseScheduleMonthOneMin)
+        .max(listDeliveriesResponseScheduleMonthOneMax)
+        .regex(listDeliveriesResponseScheduleMonthOneRegExp)
+        .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
+      zod.null(),
+    ])
     .describe(
       "Месяц владения строкой графика; null возможен только у legacy rows",
     ),
@@ -1436,6 +1977,27 @@ export const ListDeliveriesResponseItem = zod.object({
     .describe("Исходная плановая дата до переноса (null — переносов не было)"),
   rescheduledBy: zod.string().nullable(),
   rescheduledAt: zod.coerce.date().nullable(),
+  additionalOrderStatus: zod
+    .union([
+      zod.literal("pending_confirmation"),
+      zod.literal("confirmed"),
+      zod.literal("rejected"),
+      zod.literal(null),
+    ])
+    .nullable()
+    .describe(
+      "Review state for a bot-created additional order; null means no review is required",
+    ),
+  confirmReason: zod
+    .string()
+    .nullable()
+    .describe("Why the additional order requires logistician confirmation"),
+  rejectReason: zod
+    .string()
+    .nullish()
+    .describe(
+      "Logistician comment explaining why the additional order was rejected",
+    ),
   photosCount: zod.number().describe("Количество приложенных фото-актов"),
   createdAt: zod.coerce.date(),
   archivedAt: zod.coerce.date().nullable(),
@@ -1462,8 +2024,11 @@ export const ListDeliveriesResponse = zod.array(ListDeliveriesResponseItem);
 /**
  * @summary Create a planned delivery (график)
  */
-export const createDeliveryBodyScheduleMonthRegExp = new RegExp(
-  "^\\d{4}-(0[1-9]|1[0-2])$",
+export const createDeliveryBodyScheduleMonthOneMin = 7;
+export const createDeliveryBodyScheduleMonthOneMax = 7;
+
+export const createDeliveryBodyScheduleMonthOneRegExp = new RegExp(
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
 );
 
 export const CreateDeliveryBody = zod.object({
@@ -1482,13 +2047,23 @@ export const CreateDeliveryBody = zod.object({
       "Тип поставки для этой доставки; null означает использовать значение объекта",
     ),
   scheduleMonth: zod
-    .string()
-    .regex(createDeliveryBodyScheduleMonthRegExp)
-    .nullish(),
+    .union([
+      zod
+        .string()
+        .min(createDeliveryBodyScheduleMonthOneMin)
+        .max(createDeliveryBodyScheduleMonthOneMax)
+        .regex(createDeliveryBodyScheduleMonthOneRegExp)
+        .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
+      zod.null(),
+    ])
+    .optional(),
 });
 
-export const createDeliveryResponseScheduleMonthRegExp = new RegExp(
-  "^\\d{4}-(0[1-9]|1[0-2])$",
+export const createDeliveryResponseScheduleMonthOneMin = 7;
+export const createDeliveryResponseScheduleMonthOneMax = 7;
+
+export const createDeliveryResponseScheduleMonthOneRegExp = new RegExp(
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
 );
 export const createDeliveryResponseAdditionalOrderItemsItemQuantityExclusiveMin = 0;
 
@@ -1497,6 +2072,10 @@ export const CreateDeliveryResponse = zod.object({
   siteId: zod.string(),
   siteName: zod.string(),
   siteAddress: zod.string(),
+  tradeNetworkName: zod
+    .string()
+    .nullish()
+    .describe("Торговая сеть из торгового названия объекта, не клиент-юрлицо"),
   clientId: zod
     .string()
     .uuid()
@@ -1539,9 +2118,15 @@ export const CreateDeliveryResponse = zod.object({
       "Тип поставки для этой доставки; null означает использовать значение объекта",
     ),
   scheduleMonth: zod
-    .string()
-    .regex(createDeliveryResponseScheduleMonthRegExp)
-    .nullable()
+    .union([
+      zod
+        .string()
+        .min(createDeliveryResponseScheduleMonthOneMin)
+        .max(createDeliveryResponseScheduleMonthOneMax)
+        .regex(createDeliveryResponseScheduleMonthOneRegExp)
+        .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
+      zod.null(),
+    ])
     .describe(
       "Месяц владения строкой графика; null возможен только у legacy rows",
     ),
@@ -1581,6 +2166,27 @@ export const CreateDeliveryResponse = zod.object({
     .describe("Исходная плановая дата до переноса (null — переносов не было)"),
   rescheduledBy: zod.string().nullable(),
   rescheduledAt: zod.coerce.date().nullable(),
+  additionalOrderStatus: zod
+    .union([
+      zod.literal("pending_confirmation"),
+      zod.literal("confirmed"),
+      zod.literal("rejected"),
+      zod.literal(null),
+    ])
+    .nullable()
+    .describe(
+      "Review state for a bot-created additional order; null means no review is required",
+    ),
+  confirmReason: zod
+    .string()
+    .nullable()
+    .describe("Why the additional order requires logistician confirmation"),
+  rejectReason: zod
+    .string()
+    .nullish()
+    .describe(
+      "Logistician comment explaining why the additional order was rejected",
+    ),
   photosCount: zod.number().describe("Количество приложенных фото-актов"),
   createdAt: zod.coerce.date(),
   archivedAt: zod.coerce.date().nullable(),
@@ -1604,11 +2210,33 @@ export const CreateDeliveryResponse = zod.object({
 });
 
 /**
- * @summary Create multiple planned deliveries at once (генерация графика на месяц)
+ * @summary Shared first-import permission for a schedule month
  */
-export const createDeliveriesBulkBodyItemsItemScheduleMonthRegExp = new RegExp(
+export const getDeliveryScheduleImportStatusQueryMonthRegExp = new RegExp(
   "^\\d{4}-(0[1-9]|1[0-2])$",
 );
+
+export const GetDeliveryScheduleImportStatusQueryParams = zod.object({
+  month: zod.coerce
+    .string()
+    .regex(getDeliveryScheduleImportStatusQueryMonthRegExp),
+});
+
+export const GetDeliveryScheduleImportStatusResponse = zod.object({
+  month: zod.string(),
+  imported: zod.boolean(),
+  canImport: zod.boolean(),
+});
+
+/**
+ * Администратор может загружать повторно. Логист с доступом к доставкам может выполнить одну успешную загрузку одного месяца, общую для всех логистов. Дополнительные заказы сохраняются.
+ * @summary Create multiple planned deliveries at once (генерация графика на месяц)
+ */
+export const createDeliveriesBulkBodyItemsItemScheduleMonthOneMin = 7;
+export const createDeliveriesBulkBodyItemsItemScheduleMonthOneMax = 7;
+
+export const createDeliveriesBulkBodyItemsItemScheduleMonthOneRegExp =
+  new RegExp("^[1-9]\\d{3}-(0[1-9]|1[0-2])$");
 
 export const CreateDeliveriesBulkBody = zod.object({
   items: zod.array(
@@ -1628,15 +2256,25 @@ export const CreateDeliveriesBulkBody = zod.object({
           "Тип поставки для этой доставки; null означает использовать значение объекта",
         ),
       scheduleMonth: zod
-        .string()
-        .regex(createDeliveriesBulkBodyItemsItemScheduleMonthRegExp)
-        .nullish(),
+        .union([
+          zod
+            .string()
+            .min(createDeliveriesBulkBodyItemsItemScheduleMonthOneMin)
+            .max(createDeliveriesBulkBodyItemsItemScheduleMonthOneMax)
+            .regex(createDeliveriesBulkBodyItemsItemScheduleMonthOneRegExp)
+            .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
+          zod.null(),
+        ])
+        .optional(),
     }),
   ),
 });
 
-export const createDeliveriesBulkResponseScheduleMonthRegExp = new RegExp(
-  "^\\d{4}-(0[1-9]|1[0-2])$",
+export const createDeliveriesBulkResponseScheduleMonthOneMin = 7;
+export const createDeliveriesBulkResponseScheduleMonthOneMax = 7;
+
+export const createDeliveriesBulkResponseScheduleMonthOneRegExp = new RegExp(
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
 );
 export const createDeliveriesBulkResponseAdditionalOrderItemsItemQuantityExclusiveMin = 0;
 
@@ -1645,6 +2283,10 @@ export const CreateDeliveriesBulkResponseItem = zod.object({
   siteId: zod.string(),
   siteName: zod.string(),
   siteAddress: zod.string(),
+  tradeNetworkName: zod
+    .string()
+    .nullish()
+    .describe("Торговая сеть из торгового названия объекта, не клиент-юрлицо"),
   clientId: zod
     .string()
     .uuid()
@@ -1687,9 +2329,15 @@ export const CreateDeliveriesBulkResponseItem = zod.object({
       "Тип поставки для этой доставки; null означает использовать значение объекта",
     ),
   scheduleMonth: zod
-    .string()
-    .regex(createDeliveriesBulkResponseScheduleMonthRegExp)
-    .nullable()
+    .union([
+      zod
+        .string()
+        .min(createDeliveriesBulkResponseScheduleMonthOneMin)
+        .max(createDeliveriesBulkResponseScheduleMonthOneMax)
+        .regex(createDeliveriesBulkResponseScheduleMonthOneRegExp)
+        .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
+      zod.null(),
+    ])
     .describe(
       "Месяц владения строкой графика; null возможен только у legacy rows",
     ),
@@ -1729,6 +2377,27 @@ export const CreateDeliveriesBulkResponseItem = zod.object({
     .describe("Исходная плановая дата до переноса (null — переносов не было)"),
   rescheduledBy: zod.string().nullable(),
   rescheduledAt: zod.coerce.date().nullable(),
+  additionalOrderStatus: zod
+    .union([
+      zod.literal("pending_confirmation"),
+      zod.literal("confirmed"),
+      zod.literal("rejected"),
+      zod.literal(null),
+    ])
+    .nullable()
+    .describe(
+      "Review state for a bot-created additional order; null means no review is required",
+    ),
+  confirmReason: zod
+    .string()
+    .nullable()
+    .describe("Why the additional order requires logistician confirmation"),
+  rejectReason: zod
+    .string()
+    .nullish()
+    .describe(
+      "Logistician comment explaining why the additional order was rejected",
+    ),
   photosCount: zod.number().describe("Количество приложенных фото-актов"),
   createdAt: zod.coerce.date(),
   archivedAt: zod.coerce.date().nullable(),
@@ -1755,6 +2424,24 @@ export const CreateDeliveriesBulkResponse = zod.array(
 );
 
 /**
+ * @summary Add missing extensions to delivery act display names
+ */
+export const repairDeliveryActFilenamesResponseExamplesMax = 5;
+
+export const RepairDeliveryActFilenamesResponse = zod.object({
+  repairedCount: zod.number(),
+  unresolvedCount: zod.number(),
+  examples: zod
+    .array(
+      zod.object({
+        before: zod.string(),
+        after: zod.string(),
+      }),
+    )
+    .max(repairDeliveryActFilenamesResponseExamplesMax),
+});
+
+/**
  * @summary Скачать ZIP актов доставок за диапазон фактических дат
  */
 export const DownloadDeliveryActsForPeriodQueryParams = zod.object({
@@ -1767,15 +2454,25 @@ export const DownloadDeliveryActsForPeriodResponse = zod.unknown();
 /**
  * @summary Replace all deliveries for a selected month
  */
+export const replaceDeliveriesBulkBodyMonthMin = 7;
+export const replaceDeliveriesBulkBodyMonthMax = 7;
+
 export const replaceDeliveriesBulkBodyMonthRegExp = new RegExp(
-  "^\\d{4}-(0[1-9]|1[0-2])$",
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
 );
-export const replaceDeliveriesBulkBodyItemsItemScheduleMonthRegExp = new RegExp(
-  "^\\d{4}-(0[1-9]|1[0-2])$",
-);
+export const replaceDeliveriesBulkBodyItemsItemScheduleMonthOneMin = 7;
+export const replaceDeliveriesBulkBodyItemsItemScheduleMonthOneMax = 7;
+
+export const replaceDeliveriesBulkBodyItemsItemScheduleMonthOneRegExp =
+  new RegExp("^[1-9]\\d{3}-(0[1-9]|1[0-2])$");
 
 export const ReplaceDeliveriesBulkBody = zod.object({
-  month: zod.string().regex(replaceDeliveriesBulkBodyMonthRegExp),
+  month: zod
+    .string()
+    .min(replaceDeliveriesBulkBodyMonthMin)
+    .max(replaceDeliveriesBulkBodyMonthMax)
+    .regex(replaceDeliveriesBulkBodyMonthRegExp)
+    .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
   items: zod.array(
     zod.object({
       siteId: zod.string(),
@@ -1793,15 +2490,25 @@ export const ReplaceDeliveriesBulkBody = zod.object({
           "Тип поставки для этой доставки; null означает использовать значение объекта",
         ),
       scheduleMonth: zod
-        .string()
-        .regex(replaceDeliveriesBulkBodyItemsItemScheduleMonthRegExp)
-        .nullish(),
+        .union([
+          zod
+            .string()
+            .min(replaceDeliveriesBulkBodyItemsItemScheduleMonthOneMin)
+            .max(replaceDeliveriesBulkBodyItemsItemScheduleMonthOneMax)
+            .regex(replaceDeliveriesBulkBodyItemsItemScheduleMonthOneRegExp)
+            .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
+          zod.null(),
+        ])
+        .optional(),
     }),
   ),
 });
 
-export const replaceDeliveriesBulkResponseScheduleMonthRegExp = new RegExp(
-  "^\\d{4}-(0[1-9]|1[0-2])$",
+export const replaceDeliveriesBulkResponseScheduleMonthOneMin = 7;
+export const replaceDeliveriesBulkResponseScheduleMonthOneMax = 7;
+
+export const replaceDeliveriesBulkResponseScheduleMonthOneRegExp = new RegExp(
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
 );
 export const replaceDeliveriesBulkResponseAdditionalOrderItemsItemQuantityExclusiveMin = 0;
 
@@ -1810,6 +2517,10 @@ export const ReplaceDeliveriesBulkResponseItem = zod.object({
   siteId: zod.string(),
   siteName: zod.string(),
   siteAddress: zod.string(),
+  tradeNetworkName: zod
+    .string()
+    .nullish()
+    .describe("Торговая сеть из торгового названия объекта, не клиент-юрлицо"),
   clientId: zod
     .string()
     .uuid()
@@ -1852,9 +2563,15 @@ export const ReplaceDeliveriesBulkResponseItem = zod.object({
       "Тип поставки для этой доставки; null означает использовать значение объекта",
     ),
   scheduleMonth: zod
-    .string()
-    .regex(replaceDeliveriesBulkResponseScheduleMonthRegExp)
-    .nullable()
+    .union([
+      zod
+        .string()
+        .min(replaceDeliveriesBulkResponseScheduleMonthOneMin)
+        .max(replaceDeliveriesBulkResponseScheduleMonthOneMax)
+        .regex(replaceDeliveriesBulkResponseScheduleMonthOneRegExp)
+        .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
+      zod.null(),
+    ])
     .describe(
       "Месяц владения строкой графика; null возможен только у legacy rows",
     ),
@@ -1894,6 +2611,27 @@ export const ReplaceDeliveriesBulkResponseItem = zod.object({
     .describe("Исходная плановая дата до переноса (null — переносов не было)"),
   rescheduledBy: zod.string().nullable(),
   rescheduledAt: zod.coerce.date().nullable(),
+  additionalOrderStatus: zod
+    .union([
+      zod.literal("pending_confirmation"),
+      zod.literal("confirmed"),
+      zod.literal("rejected"),
+      zod.literal(null),
+    ])
+    .nullable()
+    .describe(
+      "Review state for a bot-created additional order; null means no review is required",
+    ),
+  confirmReason: zod
+    .string()
+    .nullable()
+    .describe("Why the additional order requires logistician confirmation"),
+  rejectReason: zod
+    .string()
+    .nullish()
+    .describe(
+      "Logistician comment explaining why the additional order was rejected",
+    ),
   photosCount: zod.number().describe("Количество приложенных фото-актов"),
   createdAt: zod.coerce.date(),
   archivedAt: zod.coerce.date().nullable(),
@@ -1938,6 +2676,35 @@ export const UpdateDeliveriesActualBulkResponse = zod.object({
 });
 
 /**
+ * @summary Atomically update the driver or planned date for an explicit delivery snapshot
+ */
+export const updateDeliveriesBulkBodyDeliveriesMax = 5000;
+
+export const UpdateDeliveriesBulkBody = zod.object({
+  deliveries: zod
+    .array(
+      zod.object({
+        id: zod.string().uuid(),
+        expectedDriverUserId: zod.string().uuid().nullable(),
+        expectedPlannedDate: zod.coerce.date().nullable(),
+      }),
+    )
+    .min(1)
+    .max(updateDeliveriesBulkBodyDeliveriesMax)
+    .describe(
+      "Explicit snapshot of every client-filtered delivery across all pages, not only the current page",
+    ),
+  driverUserId: zod.string().uuid().nullish(),
+  plannedDate: zod.coerce.date().optional(),
+});
+
+export const updateDeliveriesBulkResponseUpdatedMin = 0;
+
+export const UpdateDeliveriesBulkResponse = zod.object({
+  updated: zod.number().min(updateDeliveriesBulkResponseUpdatedMin),
+});
+
+/**
  * @summary Create an independent additional delivery order from an existing delivery
  */
 export const CreateAdditionalDeliveryOrderParams = zod.object({
@@ -1948,13 +2715,23 @@ export const createAdditionalDeliveryOrderBodyItemsItemQuantityExclusiveMin = 0;
 
 export const createAdditionalDeliveryOrderBodyItemsItemPriceMin = 0;
 
+export const createAdditionalDeliveryOrderBodyItemsMin = 0;
+
+export const createAdditionalDeliveryOrderBodySourceChatMax = 255;
+
+export const createAdditionalDeliveryOrderBodySourceAuthorMax = 255;
+
+export const createAdditionalDeliveryOrderBodySourceMessageIdMax = 255;
+
+export const createAdditionalDeliveryOrderBodySourceTextMax = 4000;
+
+export const createAdditionalDeliveryOrderBodyConfirmReasonMax = 1000;
+
 export const CreateAdditionalDeliveryOrderBody = zod.object({
   deliveryType: zod
     .string()
     .min(1)
-    .describe(
-      "Delivery type selected from the catalog and different from the source delivery",
-    ),
+    .describe("Delivery type selected independently from the catalog"),
   note: zod.string().nullish(),
   items: zod
     .array(
@@ -1968,8 +2745,37 @@ export const CreateAdditionalDeliveryOrderBody = zod.object({
           .min(createAdditionalDeliveryOrderBodyItemsItemPriceMin),
       }),
     )
-    .min(1),
+    .min(createAdditionalDeliveryOrderBodyItemsMin)
+    .describe(
+      "Empty only for standard service types закрытие, открывашка, отмывка",
+    ),
   requestId: zod.string().uuid(),
+  sourceChat: zod
+    .string()
+    .max(createAdditionalDeliveryOrderBodySourceChatMax)
+    .nullish(),
+  sourceAuthor: zod
+    .string()
+    .max(createAdditionalDeliveryOrderBodySourceAuthorMax)
+    .nullish(),
+  sourceMessageAt: zod.coerce.date().nullish(),
+  sourceMessageId: zod
+    .string()
+    .max(createAdditionalDeliveryOrderBodySourceMessageIdMax)
+    .nullish(),
+  sourceText: zod
+    .string()
+    .max(createAdditionalDeliveryOrderBodySourceTextMax)
+    .nullish(),
+  needsConfirmation: zod
+    .boolean()
+    .optional()
+    .describe("Whether the MAX bot flags this order for logistician review"),
+  confirmReason: zod
+    .string()
+    .max(createAdditionalDeliveryOrderBodyConfirmReasonMax)
+    .nullish()
+    .describe("Explanation shown to the logistician when review is required"),
 });
 
 export const CreateAdditionalDeliveryOrderResponse = zod.object({
@@ -1978,44 +2784,49 @@ export const CreateAdditionalDeliveryOrderResponse = zod.object({
 });
 
 /**
- * @summary Record actual delivery date (факт), planned date stays immutable
+ * @summary Confirm or reject an additional order awaiting logistician review
  */
-export const UpdateDeliveryParams = zod.object({
-  id: zod.coerce.string(),
+export const ReviewAdditionalOrderParams = zod.object({
+  id: zod.coerce.string().uuid(),
 });
 
-export const UpdateDeliveryBody = zod.object({
-  plannedDate: zod.coerce.date().nullish(),
-  correctedPlannedDate: zod.coerce
-    .date()
-    .nullish()
-    .describe(
-      "Уточнённая плановая дата только для отчётности; null очищает значение",
-    ),
-  actualDate: zod.coerce.date().nullish(),
-  logisticianNote: zod
-    .string()
-    .nullish()
-    .describe("Примечание для водителя; изменять может только логист"),
-  driverUserId: zod
+export const reviewAdditionalOrderBodyRejectReasonMax = 1000;
+
+export const ReviewAdditionalOrderBody = zod.object({
+  decision: zod.enum(["confirm", "reject"]),
+  targetDeliveryId: zod
     .string()
     .uuid()
-    .nullish()
+    .optional()
     .describe(
-      "Замена водителя на эту конкретную доставку (не меняет привязку объекта)",
+      "Required when confirming; the selected active primary delivery for the same site",
+    ),
+  rejectReason: zod
+    .string()
+    .max(reviewAdditionalOrderBodyRejectReasonMax)
+    .optional()
+    .describe(
+      "Required when decision is reject; ignored values are rejected for confirm",
     ),
 });
 
-export const updateDeliveryResponseScheduleMonthRegExp = new RegExp(
-  "^\\d{4}-(0[1-9]|1[0-2])$",
-);
-export const updateDeliveryResponseAdditionalOrderItemsItemQuantityExclusiveMin = 0;
+export const reviewAdditionalOrderResponseScheduleMonthOneMin = 7;
+export const reviewAdditionalOrderResponseScheduleMonthOneMax = 7;
 
-export const UpdateDeliveryResponse = zod.object({
+export const reviewAdditionalOrderResponseScheduleMonthOneRegExp = new RegExp(
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
+);
+export const reviewAdditionalOrderResponseAdditionalOrderItemsItemQuantityExclusiveMin = 0;
+
+export const ReviewAdditionalOrderResponse = zod.object({
   id: zod.string(),
   siteId: zod.string(),
   siteName: zod.string(),
   siteAddress: zod.string(),
+  tradeNetworkName: zod
+    .string()
+    .nullish()
+    .describe("Торговая сеть из торгового названия объекта, не клиент-юрлицо"),
   clientId: zod
     .string()
     .uuid()
@@ -2058,9 +2869,15 @@ export const UpdateDeliveryResponse = zod.object({
       "Тип поставки для этой доставки; null означает использовать значение объекта",
     ),
   scheduleMonth: zod
-    .string()
-    .regex(updateDeliveryResponseScheduleMonthRegExp)
-    .nullable()
+    .union([
+      zod
+        .string()
+        .min(reviewAdditionalOrderResponseScheduleMonthOneMin)
+        .max(reviewAdditionalOrderResponseScheduleMonthOneMax)
+        .regex(reviewAdditionalOrderResponseScheduleMonthOneRegExp)
+        .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
+      zod.null(),
+    ])
     .describe(
       "Месяц владения строкой графика; null возможен только у legacy rows",
     ),
@@ -2100,6 +2917,206 @@ export const UpdateDeliveryResponse = zod.object({
     .describe("Исходная плановая дата до переноса (null — переносов не было)"),
   rescheduledBy: zod.string().nullable(),
   rescheduledAt: zod.coerce.date().nullable(),
+  additionalOrderStatus: zod
+    .union([
+      zod.literal("pending_confirmation"),
+      zod.literal("confirmed"),
+      zod.literal("rejected"),
+      zod.literal(null),
+    ])
+    .nullable()
+    .describe(
+      "Review state for a bot-created additional order; null means no review is required",
+    ),
+  confirmReason: zod
+    .string()
+    .nullable()
+    .describe("Why the additional order requires logistician confirmation"),
+  rejectReason: zod
+    .string()
+    .nullish()
+    .describe(
+      "Logistician comment explaining why the additional order was rejected",
+    ),
+  photosCount: zod.number().describe("Количество приложенных фото-актов"),
+  createdAt: zod.coerce.date(),
+  archivedAt: zod.coerce.date().nullable(),
+  archivedByName: zod.string().nullable(),
+  additionalOrderItems: zod
+    .array(
+      zod.object({
+        productId: zod.string().uuid(),
+        productName: zod.string(),
+        quantity: zod
+          .number()
+          .gt(
+            reviewAdditionalOrderResponseAdditionalOrderItemsItemQuantityExclusiveMin,
+          ),
+        unit: zod.string(),
+      }),
+    )
+    .nullish()
+    .describe("Additional-order contents without prices"),
+  hasAdditionalOrders: zod.boolean().optional(),
+});
+
+/**
+ * @summary Record actual delivery date (факт), planned date stays immutable
+ */
+export const UpdateDeliveryParams = zod.object({
+  id: zod.coerce.string(),
+});
+
+export const UpdateDeliveryBody = zod.object({
+  plannedDate: zod.coerce.date().nullish(),
+  correctedPlannedDate: zod.coerce
+    .date()
+    .nullish()
+    .describe(
+      "Уточнённая плановая дата только для отчётности; null очищает значение",
+    ),
+  actualDate: zod.coerce.date().nullish(),
+  logisticianNote: zod
+    .string()
+    .nullish()
+    .describe("Примечание для водителя; изменять может только логист"),
+  driverUserId: zod
+    .string()
+    .uuid()
+    .nullish()
+    .describe(
+      "Замена водителя на эту конкретную доставку (не меняет привязку объекта)",
+    ),
+});
+
+export const updateDeliveryResponseScheduleMonthOneMin = 7;
+export const updateDeliveryResponseScheduleMonthOneMax = 7;
+
+export const updateDeliveryResponseScheduleMonthOneRegExp = new RegExp(
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
+);
+export const updateDeliveryResponseAdditionalOrderItemsItemQuantityExclusiveMin = 0;
+
+export const UpdateDeliveryResponse = zod.object({
+  id: zod.string(),
+  siteId: zod.string(),
+  siteName: zod.string(),
+  siteAddress: zod.string(),
+  tradeNetworkName: zod
+    .string()
+    .nullish()
+    .describe("Торговая сеть из торгового названия объекта, не клиент-юрлицо"),
+  clientId: zod
+    .string()
+    .uuid()
+    .nullish()
+    .describe("Current client resolved from the delivery site"),
+  clientName: zod
+    .string()
+    .nullish()
+    .describe("Current client name resolved from the delivery site"),
+  managerContact: zod
+    .string()
+    .nullish()
+    .describe("Телефон менеджера объекта для связи с водителем"),
+  driverUserId: zod.string().uuid().nullable(),
+  driver: zod.string(),
+  parentDeliveryId: zod
+    .string()
+    .uuid()
+    .nullish()
+    .describe("Parent delivery for an additional order"),
+  orderId: zod
+    .string()
+    .uuid()
+    .nullish()
+    .describe("Client order linked to an additional delivery"),
+  plannedDate: zod.coerce
+    .date()
+    .nullable()
+    .describe("Плановая дата доставки (null, если дата ещё не назначена)"),
+  correctedPlannedDate: zod.coerce
+    .date()
+    .nullish()
+    .describe(
+      "Уточнённая плановая дата только для отчётности; не изменяет исходный план, график или показатели",
+    ),
+  deliveryType: zod
+    .string()
+    .nullish()
+    .describe(
+      "Тип поставки для этой доставки; null означает использовать значение объекта",
+    ),
+  scheduleMonth: zod
+    .union([
+      zod
+        .string()
+        .min(updateDeliveryResponseScheduleMonthOneMin)
+        .max(updateDeliveryResponseScheduleMonthOneMax)
+        .regex(updateDeliveryResponseScheduleMonthOneRegExp)
+        .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
+      zod.null(),
+    ])
+    .describe(
+      "Месяц владения строкой графика; null возможен только у legacy rows",
+    ),
+  actualDate: zod.coerce
+    .date()
+    .nullable()
+    .describe("Фактическая дата доставки (редактируемая)"),
+  actApprovedAt: zod.coerce.date().nullable(),
+  actApprovedBy: zod.string().uuid().nullable(),
+  workflowStatus: zod
+    .enum(["planned", "done", "closed"])
+    .describe(
+      "planned — not completed; done — actual date set but act unapproved; closed — act approved",
+    ),
+  note: zod
+    .string()
+    .nullable()
+    .describe("Комментарий водителя; логист видит его только для чтения"),
+  logisticianNote: zod
+    .string()
+    .nullable()
+    .describe(
+      "Примечание логиста для водителя; водитель видит его только для чтения",
+    ),
+  status: zod
+    .enum(["pending", "on_time", "late", "overdue"])
+    .describe(
+      "pending — план в будущем, факта нет; on_time — доставлено в срок или раньше;\nlate — доставлено позже плана; overdue — план уже прошёл, факта нет\n",
+    ),
+  lagDays: zod
+    .number()
+    .nullable()
+    .describe("Отклонение факта от плана в днях (положительное — отставание)"),
+  rescheduledFromDate: zod.coerce
+    .date()
+    .nullable()
+    .describe("Исходная плановая дата до переноса (null — переносов не было)"),
+  rescheduledBy: zod.string().nullable(),
+  rescheduledAt: zod.coerce.date().nullable(),
+  additionalOrderStatus: zod
+    .union([
+      zod.literal("pending_confirmation"),
+      zod.literal("confirmed"),
+      zod.literal("rejected"),
+      zod.literal(null),
+    ])
+    .nullable()
+    .describe(
+      "Review state for a bot-created additional order; null means no review is required",
+    ),
+  confirmReason: zod
+    .string()
+    .nullable()
+    .describe("Why the additional order requires logistician confirmation"),
+  rejectReason: zod
+    .string()
+    .nullish()
+    .describe(
+      "Logistician comment explaining why the additional order was rejected",
+    ),
   photosCount: zod.number().describe("Количество приложенных фото-актов"),
   createdAt: zod.coerce.date(),
   archivedAt: zod.coerce.date().nullable(),
@@ -2138,8 +3155,11 @@ export const RestoreDeliveryParams = zod.object({
   id: zod.coerce.string(),
 });
 
-export const restoreDeliveryResponseScheduleMonthRegExp = new RegExp(
-  "^\\d{4}-(0[1-9]|1[0-2])$",
+export const restoreDeliveryResponseScheduleMonthOneMin = 7;
+export const restoreDeliveryResponseScheduleMonthOneMax = 7;
+
+export const restoreDeliveryResponseScheduleMonthOneRegExp = new RegExp(
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
 );
 export const restoreDeliveryResponseAdditionalOrderItemsItemQuantityExclusiveMin = 0;
 
@@ -2148,6 +3168,10 @@ export const RestoreDeliveryResponse = zod.object({
   siteId: zod.string(),
   siteName: zod.string(),
   siteAddress: zod.string(),
+  tradeNetworkName: zod
+    .string()
+    .nullish()
+    .describe("Торговая сеть из торгового названия объекта, не клиент-юрлицо"),
   clientId: zod
     .string()
     .uuid()
@@ -2190,9 +3214,15 @@ export const RestoreDeliveryResponse = zod.object({
       "Тип поставки для этой доставки; null означает использовать значение объекта",
     ),
   scheduleMonth: zod
-    .string()
-    .regex(restoreDeliveryResponseScheduleMonthRegExp)
-    .nullable()
+    .union([
+      zod
+        .string()
+        .min(restoreDeliveryResponseScheduleMonthOneMin)
+        .max(restoreDeliveryResponseScheduleMonthOneMax)
+        .regex(restoreDeliveryResponseScheduleMonthOneRegExp)
+        .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
+      zod.null(),
+    ])
     .describe(
       "Месяц владения строкой графика; null возможен только у legacy rows",
     ),
@@ -2232,6 +3262,27 @@ export const RestoreDeliveryResponse = zod.object({
     .describe("Исходная плановая дата до переноса (null — переносов не было)"),
   rescheduledBy: zod.string().nullable(),
   rescheduledAt: zod.coerce.date().nullable(),
+  additionalOrderStatus: zod
+    .union([
+      zod.literal("pending_confirmation"),
+      zod.literal("confirmed"),
+      zod.literal("rejected"),
+      zod.literal(null),
+    ])
+    .nullable()
+    .describe(
+      "Review state for a bot-created additional order; null means no review is required",
+    ),
+  confirmReason: zod
+    .string()
+    .nullable()
+    .describe("Why the additional order requires logistician confirmation"),
+  rejectReason: zod
+    .string()
+    .nullish()
+    .describe(
+      "Logistician comment explaining why the additional order was rejected",
+    ),
   photosCount: zod.number().describe("Количество приложенных фото-актов"),
   createdAt: zod.coerce.date(),
   archivedAt: zod.coerce.date().nullable(),
@@ -2265,8 +3316,11 @@ export const RescheduleDeliveryBody = zod.object({
   newDate: zod.coerce.date().describe("Новая плановая дата доставки"),
 });
 
-export const rescheduleDeliveryResponseScheduleMonthRegExp = new RegExp(
-  "^\\d{4}-(0[1-9]|1[0-2])$",
+export const rescheduleDeliveryResponseScheduleMonthOneMin = 7;
+export const rescheduleDeliveryResponseScheduleMonthOneMax = 7;
+
+export const rescheduleDeliveryResponseScheduleMonthOneRegExp = new RegExp(
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
 );
 export const rescheduleDeliveryResponseAdditionalOrderItemsItemQuantityExclusiveMin = 0;
 
@@ -2275,6 +3329,10 @@ export const RescheduleDeliveryResponse = zod.object({
   siteId: zod.string(),
   siteName: zod.string(),
   siteAddress: zod.string(),
+  tradeNetworkName: zod
+    .string()
+    .nullish()
+    .describe("Торговая сеть из торгового названия объекта, не клиент-юрлицо"),
   clientId: zod
     .string()
     .uuid()
@@ -2317,9 +3375,15 @@ export const RescheduleDeliveryResponse = zod.object({
       "Тип поставки для этой доставки; null означает использовать значение объекта",
     ),
   scheduleMonth: zod
-    .string()
-    .regex(rescheduleDeliveryResponseScheduleMonthRegExp)
-    .nullable()
+    .union([
+      zod
+        .string()
+        .min(rescheduleDeliveryResponseScheduleMonthOneMin)
+        .max(rescheduleDeliveryResponseScheduleMonthOneMax)
+        .regex(rescheduleDeliveryResponseScheduleMonthOneRegExp)
+        .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
+      zod.null(),
+    ])
     .describe(
       "Месяц владения строкой графика; null возможен только у legacy rows",
     ),
@@ -2359,6 +3423,27 @@ export const RescheduleDeliveryResponse = zod.object({
     .describe("Исходная плановая дата до переноса (null — переносов не было)"),
   rescheduledBy: zod.string().nullable(),
   rescheduledAt: zod.coerce.date().nullable(),
+  additionalOrderStatus: zod
+    .union([
+      zod.literal("pending_confirmation"),
+      zod.literal("confirmed"),
+      zod.literal("rejected"),
+      zod.literal(null),
+    ])
+    .nullable()
+    .describe(
+      "Review state for a bot-created additional order; null means no review is required",
+    ),
+  confirmReason: zod
+    .string()
+    .nullable()
+    .describe("Why the additional order requires logistician confirmation"),
+  rejectReason: zod
+    .string()
+    .nullish()
+    .describe(
+      "Logistician comment explaining why the additional order was rejected",
+    ),
   photosCount: zod.number().describe("Количество приложенных фото-актов"),
   createdAt: zod.coerce.date(),
   archivedAt: zod.coerce.date().nullable(),
@@ -2397,8 +3482,11 @@ export const ApproveDeliveryActParams = zod.object({
   id: zod.coerce.string(),
 });
 
-export const approveDeliveryActResponseScheduleMonthRegExp = new RegExp(
-  "^\\d{4}-(0[1-9]|1[0-2])$",
+export const approveDeliveryActResponseScheduleMonthOneMin = 7;
+export const approveDeliveryActResponseScheduleMonthOneMax = 7;
+
+export const approveDeliveryActResponseScheduleMonthOneRegExp = new RegExp(
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
 );
 export const approveDeliveryActResponseAdditionalOrderItemsItemQuantityExclusiveMin = 0;
 
@@ -2407,6 +3495,10 @@ export const ApproveDeliveryActResponse = zod.object({
   siteId: zod.string(),
   siteName: zod.string(),
   siteAddress: zod.string(),
+  tradeNetworkName: zod
+    .string()
+    .nullish()
+    .describe("Торговая сеть из торгового названия объекта, не клиент-юрлицо"),
   clientId: zod
     .string()
     .uuid()
@@ -2449,9 +3541,15 @@ export const ApproveDeliveryActResponse = zod.object({
       "Тип поставки для этой доставки; null означает использовать значение объекта",
     ),
   scheduleMonth: zod
-    .string()
-    .regex(approveDeliveryActResponseScheduleMonthRegExp)
-    .nullable()
+    .union([
+      zod
+        .string()
+        .min(approveDeliveryActResponseScheduleMonthOneMin)
+        .max(approveDeliveryActResponseScheduleMonthOneMax)
+        .regex(approveDeliveryActResponseScheduleMonthOneRegExp)
+        .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
+      zod.null(),
+    ])
     .describe(
       "Месяц владения строкой графика; null возможен только у legacy rows",
     ),
@@ -2491,6 +3589,27 @@ export const ApproveDeliveryActResponse = zod.object({
     .describe("Исходная плановая дата до переноса (null — переносов не было)"),
   rescheduledBy: zod.string().nullable(),
   rescheduledAt: zod.coerce.date().nullable(),
+  additionalOrderStatus: zod
+    .union([
+      zod.literal("pending_confirmation"),
+      zod.literal("confirmed"),
+      zod.literal("rejected"),
+      zod.literal(null),
+    ])
+    .nullable()
+    .describe(
+      "Review state for a bot-created additional order; null means no review is required",
+    ),
+  confirmReason: zod
+    .string()
+    .nullable()
+    .describe("Why the additional order requires logistician confirmation"),
+  rejectReason: zod
+    .string()
+    .nullish()
+    .describe(
+      "Logistician comment explaining why the additional order was rejected",
+    ),
   photosCount: zod.number().describe("Количество приложенных фото-актов"),
   createdAt: zod.coerce.date(),
   archivedAt: zod.coerce.date().nullable(),
@@ -2520,6 +3639,8 @@ export const ListDeliveryPhotosParams = zod.object({
   id: zod.coerce.string(),
 });
 
+export const listDeliveryPhotosResponseCaptionMax = 200;
+
 export const ListDeliveryPhotosResponseItem = zod.object({
   id: zod.string(),
   deliveryId: zod.string(),
@@ -2529,6 +3650,7 @@ export const ListDeliveryPhotosResponseItem = zod.object({
       "Путь объекта в хранилище (использовать как \/api\/storage{objectPath})",
     ),
   fileName: zod.string(),
+  caption: zod.string().max(listDeliveryPhotosResponseCaptionMax).nullable(),
   mimeType: zod.string(),
   uploadedBy: zod.string(),
   createdAt: zod.coerce.date(),
@@ -2544,13 +3666,26 @@ export const AddDeliveryPhotoParams = zod.object({
   id: zod.coerce.string(),
 });
 
+export const addDeliveryPhotoBodyConfirmedActualDateRegExp = new RegExp(
+  "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+);
+
 export const AddDeliveryPhotoBody = zod.object({
+  confirmedActualDate: zod
+    .string()
+    .regex(addDeliveryPhotoBodyConfirmedActualDateRegExp)
+    .optional()
+    .describe(
+      "Явно подтверждённая фактическая дата для одновременной отметки выполнения и прикрепления акта",
+    ),
   objectPath: zod
     .string()
     .describe("objectPath из ответа на запрос ссылки загрузки"),
   fileName: zod.string(),
   mimeType: zod.string(),
 });
+
+export const addDeliveryPhotoResponseCaptionMax = 200;
 
 export const AddDeliveryPhotoResponse = zod.object({
   id: zod.string(),
@@ -2561,6 +3696,43 @@ export const AddDeliveryPhotoResponse = zod.object({
       "Путь объекта в хранилище (использовать как \/api\/storage{objectPath})",
     ),
   fileName: zod.string(),
+  caption: zod.string().max(addDeliveryPhotoResponseCaptionMax).nullable(),
+  mimeType: zod.string(),
+  uploadedBy: zod.string(),
+  createdAt: zod.coerce.date(),
+});
+
+/**
+ * @summary Изменить подпись отдельного акта доставки
+ */
+export const UpdateDeliveryPhotoCaptionParams = zod.object({
+  id: zod.coerce.string(),
+});
+
+export const updateDeliveryPhotoCaptionBodyCaptionMax = 200;
+
+export const UpdateDeliveryPhotoCaptionBody = zod.object({
+  caption: zod
+    .string()
+    .max(updateDeliveryPhotoCaptionBodyCaptionMax)
+    .nullable(),
+});
+
+export const updateDeliveryPhotoCaptionResponseCaptionMax = 200;
+
+export const UpdateDeliveryPhotoCaptionResponse = zod.object({
+  id: zod.string(),
+  deliveryId: zod.string(),
+  objectPath: zod
+    .string()
+    .describe(
+      "Путь объекта в хранилище (использовать как \/api\/storage{objectPath})",
+    ),
+  fileName: zod.string(),
+  caption: zod
+    .string()
+    .max(updateDeliveryPhotoCaptionResponseCaptionMax)
+    .nullable(),
   mimeType: zod.string(),
   uploadedBy: zod.string(),
   createdAt: zod.coerce.date(),
@@ -2607,6 +3779,10 @@ export const CloseSiteResponse = zod.object({
     .describe("Стабильная обязательная связь с клиентом"),
   manager: zod.string().describe("Закреплённый менеджер"),
   managerContact: zod.string().describe("Контакт менеджера"),
+  storeCode: zod
+    .string()
+    .nullish()
+    .describe("Код магазина (уникальный, используется внешними интеграциями)"),
   director: zod.string().describe("Закреплённый руководитель"),
   project: zod.string().describe("Закреплённый проект"),
   driverUserId: zod
@@ -2619,6 +3795,12 @@ export const CloseSiteResponse = zod.object({
     .string()
     .describe(
       "Тип поставки (из справочника delivery_types; может быть пустым)",
+    ),
+  serviceMode: zod
+    .enum(["monthly", "additional_only"])
+    .optional()
+    .describe(
+      "Формат обслуживания объекта, независимый от типа отдельной доставки",
     ),
   features: zod
     .string()
@@ -2680,6 +3862,10 @@ export const ReopenSiteResponse = zod.object({
     .describe("Стабильная обязательная связь с клиентом"),
   manager: zod.string().describe("Закреплённый менеджер"),
   managerContact: zod.string().describe("Контакт менеджера"),
+  storeCode: zod
+    .string()
+    .nullish()
+    .describe("Код магазина (уникальный, используется внешними интеграциями)"),
   director: zod.string().describe("Закреплённый руководитель"),
   project: zod.string().describe("Закреплённый проект"),
   driverUserId: zod
@@ -2692,6 +3878,12 @@ export const ReopenSiteResponse = zod.object({
     .string()
     .describe(
       "Тип поставки (из справочника delivery_types; может быть пустым)",
+    ),
+  serviceMode: zod
+    .enum(["monthly", "additional_only"])
+    .optional()
+    .describe(
+      "Формат обслуживания объекта, независимый от типа отдельной доставки",
     ),
   features: zod
     .string()
@@ -3006,6 +4198,12 @@ export const ListDeliverySiteLookupResponseItem = zod.object({
   manager: zod.string(),
   managerContact: zod.string().optional(),
   deliveryType: zod.string(),
+  serviceMode: zod
+    .enum(["monthly", "additional_only"])
+    .optional()
+    .describe(
+      "Формат обслуживания объекта, независимый от типа отдельной доставки",
+    ),
   features: zod.string(),
   client: zod.string(),
   driver: zod.string(),
@@ -3081,6 +4279,19 @@ export const ListOrderClientLookupResponse = zod.array(
 );
 
 /**
+ * @summary List client-linked sites needed to prepare an order
+ */
+export const ListOrderSiteLookupResponseItem = zod.object({
+  id: zod.string().uuid(),
+  name: zod.string(),
+  address: zod.string(),
+  clientId: zod.string().uuid(),
+});
+export const ListOrderSiteLookupResponse = zod.array(
+  ListOrderSiteLookupResponseItem,
+);
+
+/**
  * @summary List products needed to prepare an order
  */
 export const ListOrderProductLookupResponseItem = zod.object({
@@ -3136,6 +4347,14 @@ export const ListShipmentOrderLookupResponseItem = zod.object({
   id: zod.string().uuid(),
   clientName: zod.string(),
   isPaid: zod.boolean(),
+  status: zod.enum([
+    "draft",
+    "shipped",
+    "delivered",
+    "awaiting_payment",
+    "paid",
+  ]),
+  summaryId: zod.string().nullable(),
   items: zod.array(
     zod.object({
       id: zod.string().uuid(),
@@ -3163,6 +4382,14 @@ export const GetShipmentOrderLookupResponse = zod.object({
   id: zod.string().uuid(),
   clientName: zod.string(),
   isPaid: zod.boolean(),
+  status: zod.enum([
+    "draft",
+    "shipped",
+    "delivered",
+    "awaiting_payment",
+    "paid",
+  ]),
+  summaryId: zod.string().nullable(),
   items: zod.array(
     zod.object({
       id: zod.string().uuid(),
@@ -3678,8 +4905,11 @@ export const ListMyDeliveriesQueryParams = zod.object({
     .describe("Case-insensitive substring of site name or address"),
 });
 
-export const listMyDeliveriesResponseScheduleMonthRegExp = new RegExp(
-  "^\\d{4}-(0[1-9]|1[0-2])$",
+export const listMyDeliveriesResponseScheduleMonthOneMin = 7;
+export const listMyDeliveriesResponseScheduleMonthOneMax = 7;
+
+export const listMyDeliveriesResponseScheduleMonthOneRegExp = new RegExp(
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
 );
 export const listMyDeliveriesResponseAdditionalOrderItemsItemQuantityExclusiveMin = 0;
 
@@ -3688,6 +4918,10 @@ export const ListMyDeliveriesResponseItem = zod.object({
   siteId: zod.string(),
   siteName: zod.string(),
   siteAddress: zod.string(),
+  tradeNetworkName: zod
+    .string()
+    .nullish()
+    .describe("Торговая сеть из торгового названия объекта, не клиент-юрлицо"),
   clientId: zod
     .string()
     .uuid()
@@ -3730,9 +4964,15 @@ export const ListMyDeliveriesResponseItem = zod.object({
       "Тип поставки для этой доставки; null означает использовать значение объекта",
     ),
   scheduleMonth: zod
-    .string()
-    .regex(listMyDeliveriesResponseScheduleMonthRegExp)
-    .nullable()
+    .union([
+      zod
+        .string()
+        .min(listMyDeliveriesResponseScheduleMonthOneMin)
+        .max(listMyDeliveriesResponseScheduleMonthOneMax)
+        .regex(listMyDeliveriesResponseScheduleMonthOneRegExp)
+        .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
+      zod.null(),
+    ])
     .describe(
       "Месяц владения строкой графика; null возможен только у legacy rows",
     ),
@@ -3772,6 +5012,27 @@ export const ListMyDeliveriesResponseItem = zod.object({
     .describe("Исходная плановая дата до переноса (null — переносов не было)"),
   rescheduledBy: zod.string().nullable(),
   rescheduledAt: zod.coerce.date().nullable(),
+  additionalOrderStatus: zod
+    .union([
+      zod.literal("pending_confirmation"),
+      zod.literal("confirmed"),
+      zod.literal("rejected"),
+      zod.literal(null),
+    ])
+    .nullable()
+    .describe(
+      "Review state for a bot-created additional order; null means no review is required",
+    ),
+  confirmReason: zod
+    .string()
+    .nullable()
+    .describe("Why the additional order requires logistician confirmation"),
+  rejectReason: zod
+    .string()
+    .nullish()
+    .describe(
+      "Logistician comment explaining why the additional order was rejected",
+    ),
   photosCount: zod.number().describe("Количество приложенных фото-актов"),
   createdAt: zod.coerce.date(),
   archivedAt: zod.coerce.date().nullable(),
@@ -3802,8 +5063,11 @@ export const MarkMyDeliveryDoneParams = zod.object({
   id: zod.coerce.string(),
 });
 
-export const markMyDeliveryDoneResponseScheduleMonthRegExp = new RegExp(
-  "^\\d{4}-(0[1-9]|1[0-2])$",
+export const markMyDeliveryDoneResponseScheduleMonthOneMin = 7;
+export const markMyDeliveryDoneResponseScheduleMonthOneMax = 7;
+
+export const markMyDeliveryDoneResponseScheduleMonthOneRegExp = new RegExp(
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
 );
 export const markMyDeliveryDoneResponseAdditionalOrderItemsItemQuantityExclusiveMin = 0;
 
@@ -3812,6 +5076,10 @@ export const MarkMyDeliveryDoneResponse = zod.object({
   siteId: zod.string(),
   siteName: zod.string(),
   siteAddress: zod.string(),
+  tradeNetworkName: zod
+    .string()
+    .nullish()
+    .describe("Торговая сеть из торгового названия объекта, не клиент-юрлицо"),
   clientId: zod
     .string()
     .uuid()
@@ -3854,9 +5122,15 @@ export const MarkMyDeliveryDoneResponse = zod.object({
       "Тип поставки для этой доставки; null означает использовать значение объекта",
     ),
   scheduleMonth: zod
-    .string()
-    .regex(markMyDeliveryDoneResponseScheduleMonthRegExp)
-    .nullable()
+    .union([
+      zod
+        .string()
+        .min(markMyDeliveryDoneResponseScheduleMonthOneMin)
+        .max(markMyDeliveryDoneResponseScheduleMonthOneMax)
+        .regex(markMyDeliveryDoneResponseScheduleMonthOneRegExp)
+        .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
+      zod.null(),
+    ])
     .describe(
       "Месяц владения строкой графика; null возможен только у legacy rows",
     ),
@@ -3896,6 +5170,27 @@ export const MarkMyDeliveryDoneResponse = zod.object({
     .describe("Исходная плановая дата до переноса (null — переносов не было)"),
   rescheduledBy: zod.string().nullable(),
   rescheduledAt: zod.coerce.date().nullable(),
+  additionalOrderStatus: zod
+    .union([
+      zod.literal("pending_confirmation"),
+      zod.literal("confirmed"),
+      zod.literal("rejected"),
+      zod.literal(null),
+    ])
+    .nullable()
+    .describe(
+      "Review state for a bot-created additional order; null means no review is required",
+    ),
+  confirmReason: zod
+    .string()
+    .nullable()
+    .describe("Why the additional order requires logistician confirmation"),
+  rejectReason: zod
+    .string()
+    .nullish()
+    .describe(
+      "Logistician comment explaining why the additional order was rejected",
+    ),
   photosCount: zod.number().describe("Количество приложенных фото-актов"),
   createdAt: zod.coerce.date(),
   archivedAt: zod.coerce.date().nullable(),
@@ -3929,8 +5224,11 @@ export const UpdateMyDeliveryCommentBody = zod.object({
   note: zod.string().nullable(),
 });
 
-export const updateMyDeliveryCommentResponseScheduleMonthRegExp = new RegExp(
-  "^\\d{4}-(0[1-9]|1[0-2])$",
+export const updateMyDeliveryCommentResponseScheduleMonthOneMin = 7;
+export const updateMyDeliveryCommentResponseScheduleMonthOneMax = 7;
+
+export const updateMyDeliveryCommentResponseScheduleMonthOneRegExp = new RegExp(
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
 );
 export const updateMyDeliveryCommentResponseAdditionalOrderItemsItemQuantityExclusiveMin = 0;
 
@@ -3939,6 +5237,10 @@ export const UpdateMyDeliveryCommentResponse = zod.object({
   siteId: zod.string(),
   siteName: zod.string(),
   siteAddress: zod.string(),
+  tradeNetworkName: zod
+    .string()
+    .nullish()
+    .describe("Торговая сеть из торгового названия объекта, не клиент-юрлицо"),
   clientId: zod
     .string()
     .uuid()
@@ -3981,9 +5283,15 @@ export const UpdateMyDeliveryCommentResponse = zod.object({
       "Тип поставки для этой доставки; null означает использовать значение объекта",
     ),
   scheduleMonth: zod
-    .string()
-    .regex(updateMyDeliveryCommentResponseScheduleMonthRegExp)
-    .nullable()
+    .union([
+      zod
+        .string()
+        .min(updateMyDeliveryCommentResponseScheduleMonthOneMin)
+        .max(updateMyDeliveryCommentResponseScheduleMonthOneMax)
+        .regex(updateMyDeliveryCommentResponseScheduleMonthOneRegExp)
+        .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
+      zod.null(),
+    ])
     .describe(
       "Месяц владения строкой графика; null возможен только у legacy rows",
     ),
@@ -4023,6 +5331,27 @@ export const UpdateMyDeliveryCommentResponse = zod.object({
     .describe("Исходная плановая дата до переноса (null — переносов не было)"),
   rescheduledBy: zod.string().nullable(),
   rescheduledAt: zod.coerce.date().nullable(),
+  additionalOrderStatus: zod
+    .union([
+      zod.literal("pending_confirmation"),
+      zod.literal("confirmed"),
+      zod.literal("rejected"),
+      zod.literal(null),
+    ])
+    .nullable()
+    .describe(
+      "Review state for a bot-created additional order; null means no review is required",
+    ),
+  confirmReason: zod
+    .string()
+    .nullable()
+    .describe("Why the additional order requires logistician confirmation"),
+  rejectReason: zod
+    .string()
+    .nullish()
+    .describe(
+      "Logistician comment explaining why the additional order was rejected",
+    ),
   photosCount: zod.number().describe("Количество приложенных фото-актов"),
   createdAt: zod.coerce.date(),
   archivedAt: zod.coerce.date().nullable(),
@@ -4081,6 +5410,529 @@ export const GetMySitesSummaryResponseItem = zod.object({
 export const GetMySitesSummaryResponse = zod.array(
   GetMySitesSummaryResponseItem,
 );
+
+/**
+ * @summary List service keys for external bots (admin only)
+ */
+export const ListBotApiKeysResponseItem = zod.object({
+  id: zod.string().uuid(),
+  name: zod.string(),
+  keyPrefix: zod.string().describe("Первые символы ключа для узнавания"),
+  scopes: zod.array(
+    zod.enum([
+      "sites:read",
+      "products:read",
+      "deliveries:read",
+      "orders:read",
+      "additional_orders:create",
+      "deliveries:comment",
+      "deliveries:complete",
+      "deliveries:act",
+      "deliveries:reassign",
+    ]),
+  ),
+  actingUserId: zod.string().uuid(),
+  actingUserName: zod.string(),
+  createdAt: zod.coerce.date(),
+  lastUsedAt: zod.coerce.date().nullable(),
+  revokedAt: zod.coerce.date().nullable(),
+});
+export const ListBotApiKeysResponse = zod.array(ListBotApiKeysResponseItem);
+
+/**
+ * @summary Issue a service key for an external bot (admin only); the secret is returned once
+ */
+export const createBotApiKeyBodyNameMax = 100;
+
+export const CreateBotApiKeyBody = zod.object({
+  name: zod.string().min(1).max(createBotApiKeyBodyNameMax),
+  actingUserId: zod
+    .string()
+    .uuid()
+    .describe(
+      "Сотрудник с правом на график доставок, от имени которого бот создаёт доп.заказы и переводит доставки",
+    ),
+  scopes: zod
+    .array(
+      zod.enum([
+        "sites:read",
+        "products:read",
+        "deliveries:read",
+        "orders:read",
+        "additional_orders:create",
+        "deliveries:comment",
+        "deliveries:complete",
+        "deliveries:act",
+        "deliveries:reassign",
+      ]),
+    )
+    .min(1)
+    .optional()
+    .describe(
+      "Набор разрешений ключа; если не указан, применяются базовые права",
+    ),
+});
+
+export const CreateBotApiKeyResponse = zod.object({
+  key: zod.string().describe("Полный ключ; показывается только один раз"),
+  item: zod.object({
+    id: zod.string().uuid(),
+    name: zod.string(),
+    keyPrefix: zod.string().describe("Первые символы ключа для узнавания"),
+    scopes: zod.array(
+      zod.enum([
+        "sites:read",
+        "products:read",
+        "deliveries:read",
+        "orders:read",
+        "additional_orders:create",
+        "deliveries:comment",
+        "deliveries:complete",
+        "deliveries:act",
+        "deliveries:reassign",
+      ]),
+    ),
+    actingUserId: zod.string().uuid(),
+    actingUserName: zod.string(),
+    createdAt: zod.coerce.date(),
+    lastUsedAt: zod.coerce.date().nullable(),
+    revokedAt: zod.coerce.date().nullable(),
+  }),
+});
+
+/**
+ * @summary Read sites for the MAX delivery bot
+ */
+export const listBotSitesQuerySearchMax = 200;
+
+export const ListBotSitesQueryParams = zod.object({
+  search: zod.coerce.string().max(listBotSitesQuerySearchMax).optional(),
+});
+
+export const ListBotSitesResponseItem = zod.object({
+  id: zod.string().uuid(),
+  storeCode: zod.string().nullable(),
+  name: zod.string(),
+  address: zod.string(),
+  branch: zod.string(),
+  client: zod.string(),
+});
+export const ListBotSitesResponse = zod.array(ListBotSitesResponseItem);
+
+/**
+ * @summary Read products for the MAX delivery bot
+ */
+export const listBotProductsQuerySearchMax = 200;
+
+export const ListBotProductsQueryParams = zod.object({
+  search: zod.coerce.string().max(listBotProductsQuerySearchMax).optional(),
+});
+
+export const ListBotProductsResponseItem = zod.object({
+  id: zod.string().uuid(),
+  sku: zod.string(),
+  name: zod.string(),
+  unit: zod.string(),
+});
+export const ListBotProductsResponse = zod.array(ListBotProductsResponseItem);
+
+/**
+ * @summary Read a site's deliveries for a schedule month
+ */
+export const listBotSiteDeliveriesQueryMonthRegExp = new RegExp(
+  "^[0-9]{4}-(0[1-9]|1[0-2])$",
+);
+
+export const ListBotSiteDeliveriesQueryParams = zod.object({
+  siteId: zod.coerce.string().uuid(),
+  month: zod.coerce.string().regex(listBotSiteDeliveriesQueryMonthRegExp),
+});
+
+export const listBotSiteDeliveriesResponseMonthRegExp = new RegExp(
+  "^[0-9]{4}-(0[1-9]|1[0-2])$",
+);
+
+export const ListBotSiteDeliveriesResponse = zod.object({
+  site: zod.object({
+    id: zod.string().uuid(),
+    storeCode: zod.string().nullable(),
+    name: zod.string(),
+  }),
+  month: zod.string().regex(listBotSiteDeliveriesResponseMonthRegExp),
+  deliveries: zod.array(
+    zod
+      .object({
+        additionalOrderStatus: zod
+          .union([
+            zod.literal("pending_confirmation"),
+            zod.literal("confirmed"),
+            zod.literal("rejected"),
+            zod.literal(null),
+          ])
+          .nullish(),
+        confirmReason: zod.string().nullish(),
+        rejectReason: zod.string().nullish(),
+      })
+      .describe("Delivery row returned to the external MAX bot"),
+  ),
+});
+
+/**
+ * @summary Find orders for a site
+ */
+export const searchBotOrdersQueryMonthRegExp = new RegExp(
+  "^[0-9]{4}-(0[1-9]|1[0-2])$",
+);
+
+export const SearchBotOrdersQueryParams = zod.object({
+  siteId: zod.coerce.string().uuid().optional(),
+  storeCode: zod.coerce.string().optional(),
+  month: zod.coerce.string().regex(searchBotOrdersQueryMonthRegExp).optional(),
+});
+
+export const SearchBotOrdersResponseItem = zod.object({
+  id: zod.string().uuid(),
+  siteId: zod.string().uuid(),
+  siteName: zod.string(),
+  createdAt: zod.coerce.date(),
+  note: zod.string().nullable(),
+  source: zod.union([
+    zod.object({
+      chat: zod.string().nullable(),
+      author: zod.string().nullable(),
+      messageAt: zod.coerce.date().nullable(),
+      messageId: zod.string().nullable(),
+      text: zod.string().nullable(),
+    }),
+    zod.null(),
+  ]),
+  delivery: zod.union([
+    zod.object({
+      id: zod.string().uuid(),
+      plannedDate: zod.coerce.date().nullable(),
+      actualDate: zod.coerce.date().nullable(),
+      driverUserId: zod.string().uuid().nullable(),
+      additionalOrderStatus: zod
+        .union([
+          zod.literal("pending_confirmation"),
+          zod.literal("confirmed"),
+          zod.literal("rejected"),
+          zod.literal(null),
+        ])
+        .nullish(),
+      confirmReason: zod.string().nullish(),
+    }),
+    zod.null(),
+  ]),
+  items: zod.array(
+    zod.object({
+      productId: zod.string().uuid(),
+      productName: zod.string().nullable(),
+      quantity: zod.number(),
+      price: zod.number(),
+    }),
+  ),
+});
+export const SearchBotOrdersResponse = zod.array(SearchBotOrdersResponseItem);
+
+/**
+ * @summary Read the daily plan and completion by driver
+ */
+export const GetBotFleetDeliveriesQueryParams = zod.object({
+  date: zod.date(),
+});
+
+export const GetBotFleetDeliveriesResponse = zod.object({
+  date: zod.coerce.date(),
+  planned: zod.number(),
+  done: zod.number(),
+  byDriver: zod.array(
+    zod.object({
+      driverUserId: zod.string().uuid().nullable(),
+      driverName: zod.string(),
+      planned: zod.number(),
+      done: zod.number(),
+    }),
+  ),
+  deliveries: zod.array(
+    zod
+      .object({
+        additionalOrderStatus: zod
+          .union([
+            zod.literal("pending_confirmation"),
+            zod.literal("confirmed"),
+            zod.literal("rejected"),
+            zod.literal(null),
+          ])
+          .nullish(),
+        confirmReason: zod.string().nullish(),
+        rejectReason: zod.string().nullish(),
+      })
+      .describe("Delivery row returned to the external MAX bot"),
+  ),
+});
+
+/**
+ * @summary Read delivery changes since a timestamp
+ */
+export const listBotDeliveryChangesQueryLimitDefault = 200;
+export const listBotDeliveryChangesQueryLimitMax = 500;
+
+export const ListBotDeliveryChangesQueryParams = zod.object({
+  since: zod.date(),
+  limit: zod.coerce
+    .number()
+    .min(1)
+    .max(listBotDeliveryChangesQueryLimitMax)
+    .default(listBotDeliveryChangesQueryLimitDefault),
+});
+
+export const ListBotDeliveryChangesResponse = zod.object({
+  changes: zod.array(
+    zod.object({
+      eventId: zod.string().uuid(),
+      changedAt: zod.coerce.date(),
+      action: zod.string(),
+      delivery: zod
+        .object({
+          additionalOrderStatus: zod
+            .union([
+              zod.literal("pending_confirmation"),
+              zod.literal("confirmed"),
+              zod.literal("rejected"),
+              zod.literal(null),
+            ])
+            .nullish(),
+          confirmReason: zod.string().nullish(),
+          rejectReason: zod.string().nullish(),
+        })
+        .describe("Delivery row returned to the external MAX bot"),
+      linkedDelivery: zod.union([
+        zod
+          .object({
+            additionalOrderStatus: zod
+              .union([
+                zod.literal("pending_confirmation"),
+                zod.literal("confirmed"),
+                zod.literal("rejected"),
+                zod.literal(null),
+              ])
+              .nullish(),
+            confirmReason: zod.string().nullish(),
+            rejectReason: zod.string().nullish(),
+          })
+          .describe("Delivery row returned to the external MAX bot"),
+        zod.null(),
+      ]),
+    }),
+  ),
+  nextSince: zod.coerce.date(),
+  hasMore: zod.boolean(),
+});
+
+/**
+ * @summary Create an additional order for a site's nearest delivery
+ */
+
+export const createBotAdditionalOrderBodyFourSiteNameMax = 200;
+
+export const createBotAdditionalOrderBodyFourScheduleMonthRegExp = new RegExp(
+  "^[0-9]{4}-(0[1-9]|1[0-2])$",
+);
+
+export const createBotAdditionalOrderBodyFourChatTextMax = 4000;
+
+export const createBotAdditionalOrderBodyFourConfirmReasonMax = 1000;
+
+export const createBotAdditionalOrderBodyFourSourceChatMax = 255;
+
+export const createBotAdditionalOrderBodyFourSourceAuthorMax = 255;
+
+export const createBotAdditionalOrderBodyFourItemsItemQuantityExclusiveMin = 0;
+export const createBotAdditionalOrderBodyFourItemsItemQuantityMax = 9999999999.99;
+
+export const createBotAdditionalOrderBodyFourItemsMax = 100;
+
+export const createBotAdditionalOrderBodyFourMessageIdMax = 255;
+
+export const CreateBotAdditionalOrderBody = zod
+  .union([zod.unknown(), zod.unknown(), zod.unknown()])
+  .and(
+    zod.object({
+      storeCode: zod.string().min(1).optional(),
+      siteId: zod.string().uuid().optional(),
+      siteName: zod
+        .string()
+        .min(1)
+        .max(createBotAdditionalOrderBodyFourSiteNameMax)
+        .optional(),
+      plannedDate: zod.coerce
+        .date()
+        .nullish()
+        .describe(
+          "Omitted selects the nearest future primary delivery; explicit null keeps the additional order undated",
+        ),
+      scheduleMonth: zod
+        .string()
+        .regex(createBotAdditionalOrderBodyFourScheduleMonthRegExp)
+        .optional(),
+      deliveryType: zod.string().min(1).optional(),
+      driverPhone: zod.string().optional(),
+      chatText: zod.string().max(createBotAdditionalOrderBodyFourChatTextMax),
+      needsConfirmation: zod
+        .boolean()
+        .optional()
+        .describe(
+          "Caller-supplied flag for logistician review; server-side review rules may also set it",
+        ),
+      confirmReason: zod
+        .string()
+        .max(createBotAdditionalOrderBodyFourConfirmReasonMax)
+        .nullish()
+        .describe("Required when needsConfirmation is true"),
+      sourceChat: zod
+        .string()
+        .min(1)
+        .max(createBotAdditionalOrderBodyFourSourceChatMax),
+      sourceAuthor: zod
+        .string()
+        .min(1)
+        .max(createBotAdditionalOrderBodyFourSourceAuthorMax),
+      sourceMessageAt: zod.coerce.date(),
+      items: zod
+        .array(
+          zod.object({
+            productId: zod.string().uuid(),
+            quantity: zod
+              .number()
+              .gt(createBotAdditionalOrderBodyFourItemsItemQuantityExclusiveMin)
+              .max(createBotAdditionalOrderBodyFourItemsItemQuantityMax),
+          }),
+        )
+        .min(1)
+        .max(createBotAdditionalOrderBodyFourItemsMax),
+      messageId: zod
+        .string()
+        .min(1)
+        .max(createBotAdditionalOrderBodyFourMessageIdMax),
+    }),
+  );
+
+export const CreateBotAdditionalOrderResponse = zod.object({
+  delivery: zod
+    .object({
+      additionalOrderStatus: zod
+        .union([
+          zod.literal("pending_confirmation"),
+          zod.literal("confirmed"),
+          zod.literal("rejected"),
+          zod.literal(null),
+        ])
+        .nullish(),
+      confirmReason: zod.string().nullish(),
+      rejectReason: zod.string().nullish(),
+    })
+    .describe("Delivery row returned to the external MAX bot"),
+  linkedDelivery: zod.union([
+    zod
+      .object({
+        additionalOrderStatus: zod
+          .union([
+            zod.literal("pending_confirmation"),
+            zod.literal("confirmed"),
+            zod.literal("rejected"),
+            zod.literal(null),
+          ])
+          .nullish(),
+        confirmReason: zod.string().nullish(),
+        rejectReason: zod.string().nullish(),
+      })
+      .describe("Delivery row returned to the external MAX bot"),
+    zod.null(),
+  ]),
+  deliveryDate: zod.coerce.date().nullable(),
+  routedTo: zod
+    .union([
+      zod.object({
+        name: zod.string(),
+        role: zod.enum(["logistician"]),
+      }),
+      zod.null(),
+    ])
+    .describe(
+      "Katya is returned for an undated order or one awaiting logistician confirmation",
+    ),
+  alreadyCreated: zod.boolean(),
+});
+
+/**
+ * @summary Append a logistician comment to a delivery
+ */
+export const AddBotDeliveryCommentParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const addBotDeliveryCommentBodyCommentMax = 4000;
+
+export const addBotDeliveryCommentBodyMessageIdMax = 255;
+
+export const AddBotDeliveryCommentBody = zod.object({
+  comment: zod.string().min(1).max(addBotDeliveryCommentBodyCommentMax),
+  messageId: zod
+    .string()
+    .min(1)
+    .max(addBotDeliveryCommentBodyMessageIdMax)
+    .optional(),
+});
+
+export const AddBotDeliveryCommentResponse = zod.object({
+  delivery: zod
+    .object({
+      additionalOrderStatus: zod
+        .union([
+          zod.literal("pending_confirmation"),
+          zod.literal("confirmed"),
+          zod.literal("rejected"),
+          zod.literal(null),
+        ])
+        .nullish(),
+      confirmReason: zod.string().nullish(),
+      rejectReason: zod.string().nullish(),
+    })
+    .describe("Delivery row returned to the external MAX bot"),
+  alreadyAdded: zod.boolean(),
+});
+
+/**
+ * @summary Revoke a bot service key (admin only)
+ */
+export const RevokeBotApiKeyParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const RevokeBotApiKeyResponse = zod.object({
+  id: zod.string().uuid(),
+  name: zod.string(),
+  keyPrefix: zod.string().describe("Первые символы ключа для узнавания"),
+  scopes: zod.array(
+    zod.enum([
+      "sites:read",
+      "products:read",
+      "deliveries:read",
+      "orders:read",
+      "additional_orders:create",
+      "deliveries:comment",
+      "deliveries:complete",
+      "deliveries:act",
+      "deliveries:reassign",
+    ]),
+  ),
+  actingUserId: zod.string().uuid(),
+  actingUserName: zod.string(),
+  createdAt: zod.coerce.date(),
+  lastUsedAt: zod.coerce.date().nullable(),
+  revokedAt: zod.coerce.date().nullable(),
+});
 
 /**
  * @summary List trade names directory
@@ -4217,28 +6069,981 @@ export const DeleteClientParams = zod.object({
 
 export const DeleteClientResponse = zod.void();
 
+export const previewOrderSummaryBodyPeriodFromRegExp = new RegExp(
+  "^[0-9]{4}-(?:0[1-9]|1[0-2])$",
+);
+export const previewOrderSummaryBodyPeriodToRegExp = new RegExp(
+  "^[0-9]{4}-(?:0[1-9]|1[0-2])$",
+);
+
+export const PreviewOrderSummaryBody = zod.object({
+  clientId: zod.string().uuid(),
+  periodFrom: zod.string().regex(previewOrderSummaryBodyPeriodFromRegExp),
+  periodTo: zod.string().regex(previewOrderSummaryBodyPeriodToRegExp),
+});
+
+export const PreviewOrderSummaryResponse = zod.object({
+  orders: zod.array(
+    zod.object({
+      id: zod.string(),
+      number: zod.string(),
+    }),
+  ),
+  blockers: zod.array(
+    zod.object({
+      id: zod.string(),
+      number: zod.string(),
+      status: zod.enum([
+        "draft",
+        "shipped",
+        "delivered",
+        "awaiting_payment",
+        "paid",
+      ]),
+      reason: zod.string(),
+    }),
+  ),
+  items: zod.array(
+    zod.object({
+      productId: zod.string(),
+      productName: zod.string(),
+      unit: zod.string(),
+      quantity: zod.number(),
+      price: zod.number(),
+      total: zod.number(),
+    }),
+  ),
+  totalAmount: zod.number(),
+});
+
+export const ListOrderSummariesQueryParams = zod.object({
+  clientId: zod.coerce.string().uuid().optional(),
+  status: zod.enum(["awaiting_payment", "paid"]).optional(),
+});
+
+export const ListOrderSummariesResponseItem = zod.object({
+  id: zod.string(),
+  number: zod.string(),
+  clientId: zod.string(),
+  clientName: zod.string(),
+  periodFrom: zod.string(),
+  periodTo: zod.string(),
+  status: zod.enum(["awaiting_payment", "paid"]),
+  totalAmount: zod.number(),
+  createdAt: zod.coerce.date(),
+  paidAt: zod.coerce.date().nullable(),
+  orders: zod.array(
+    zod.object({
+      id: zod.string(),
+      number: zod.string(),
+    }),
+  ),
+  items: zod.array(
+    zod.object({
+      productId: zod.string(),
+      productName: zod.string(),
+      unit: zod.string(),
+      quantity: zod.number(),
+      price: zod.number(),
+      total: zod.number(),
+    }),
+  ),
+});
+export const ListOrderSummariesResponse = zod.array(
+  ListOrderSummariesResponseItem,
+);
+
+export const createOrderSummaryBodyOnePeriodFromRegExp = new RegExp(
+  "^[0-9]{4}-(?:0[1-9]|1[0-2])$",
+);
+export const createOrderSummaryBodyOnePeriodToRegExp = new RegExp(
+  "^[0-9]{4}-(?:0[1-9]|1[0-2])$",
+);
+
+export const CreateOrderSummaryBody = zod
+  .object({
+    clientId: zod.string().uuid(),
+    periodFrom: zod.string().regex(createOrderSummaryBodyOnePeriodFromRegExp),
+    periodTo: zod.string().regex(createOrderSummaryBodyOnePeriodToRegExp),
+  })
+  .and(
+    zod.object({
+      requestId: zod.string().uuid(),
+    }),
+  );
+
+export const CreateOrderSummaryResponse = zod.object({
+  id: zod.string(),
+  number: zod.string(),
+  clientId: zod.string(),
+  clientName: zod.string(),
+  periodFrom: zod.string(),
+  periodTo: zod.string(),
+  status: zod.enum(["awaiting_payment", "paid"]),
+  totalAmount: zod.number(),
+  createdAt: zod.coerce.date(),
+  paidAt: zod.coerce.date().nullable(),
+  orders: zod.array(
+    zod.object({
+      id: zod.string(),
+      number: zod.string(),
+    }),
+  ),
+  items: zod.array(
+    zod.object({
+      productId: zod.string(),
+      productName: zod.string(),
+      unit: zod.string(),
+      quantity: zod.number(),
+      price: zod.number(),
+      total: zod.number(),
+    }),
+  ),
+});
+
+export const GetOrderSummaryParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const GetOrderSummaryResponse = zod.object({
+  id: zod.string(),
+  number: zod.string(),
+  clientId: zod.string(),
+  clientName: zod.string(),
+  periodFrom: zod.string(),
+  periodTo: zod.string(),
+  status: zod.enum(["awaiting_payment", "paid"]),
+  totalAmount: zod.number(),
+  createdAt: zod.coerce.date(),
+  paidAt: zod.coerce.date().nullable(),
+  orders: zod.array(
+    zod.object({
+      id: zod.string(),
+      number: zod.string(),
+    }),
+  ),
+  items: zod.array(
+    zod.object({
+      productId: zod.string(),
+      productName: zod.string(),
+      unit: zod.string(),
+      quantity: zod.number(),
+      price: zod.number(),
+      total: zod.number(),
+    }),
+  ),
+});
+
+export const PayOrderSummaryParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const PayOrderSummaryResponse = zod.object({
+  id: zod.string(),
+  number: zod.string(),
+  clientId: zod.string(),
+  clientName: zod.string(),
+  periodFrom: zod.string(),
+  periodTo: zod.string(),
+  status: zod.enum(["awaiting_payment", "paid"]),
+  totalAmount: zod.number(),
+  createdAt: zod.coerce.date(),
+  paidAt: zod.coerce.date().nullable(),
+  orders: zod.array(
+    zod.object({
+      id: zod.string(),
+      number: zod.string(),
+    }),
+  ),
+  items: zod.array(
+    zod.object({
+      productId: zod.string(),
+      productName: zod.string(),
+      unit: zod.string(),
+      quantity: zod.number(),
+      price: zod.number(),
+      total: zod.number(),
+    }),
+  ),
+});
+
+/**
+ * @summary List invoice payers
+ */
+export const ListInvoicePayersResponseItem = zod.object({
+  id: zod.string().uuid(),
+  legalName: zod.string(),
+  inn: zod.string().nullable(),
+});
+export const ListInvoicePayersResponse = zod.array(
+  ListInvoicePayersResponseItem,
+);
+
+/**
+ * @summary Update payer legal name or tax ID
+ */
+export const UpdateInvoicePayerParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const updateInvoicePayerBodyInnRegExp = new RegExp("^[0-9]{0,12}$");
+
+export const UpdateInvoicePayerBody = zod.object({
+  legalName: zod.string().min(1).optional(),
+  inn: zod.string().regex(updateInvoicePayerBodyInnRegExp).nullish(),
+});
+
+export const UpdateInvoicePayerResponse = zod.object({
+  id: zod.string().uuid(),
+  legalName: zod.string(),
+  inn: zod.string().nullable(),
+});
+
+/**
+ * @summary Get invoice accounting settings
+ */
+export const getInvoiceSettingsResponseDeliveryPricePerPointMin = 0;
+
+export const GetInvoiceSettingsResponse = zod.object({
+  accountingSince: zod.coerce.date(),
+  vatRate: zod.number(),
+  pricesIncludeVat: zod.boolean(),
+  deliveryPricePerPoint: zod
+    .number()
+    .min(getInvoiceSettingsResponseDeliveryPricePerPointMin),
+});
+
+/**
+ * @summary Update invoice accounting settings
+ */
+export const updateInvoiceSettingsBodyDeliveryPricePerPointMin = 0;
+
+export const UpdateInvoiceSettingsBody = zod.object({
+  accountingSince: zod.coerce.date().optional(),
+  deliveryPricePerPoint: zod
+    .number()
+    .min(updateInvoiceSettingsBodyDeliveryPricePerPointMin)
+    .optional(),
+});
+
+export const updateInvoiceSettingsResponseDeliveryPricePerPointMin = 0;
+
+export const UpdateInvoiceSettingsResponse = zod.object({
+  accountingSince: zod.coerce.date(),
+  vatRate: zod.number(),
+  pricesIncludeVat: zod.boolean(),
+  deliveryPricePerPoint: zod
+    .number()
+    .min(updateInvoiceSettingsResponseDeliveryPricePerPointMin),
+});
+
+/**
+ * @summary List client defaults and object payer assignments
+ */
+export const ListInvoicePayerAssignmentsQueryParams = zod.object({
+  clientId: zod.coerce.string().uuid().optional(),
+  branch: zod.coerce.string().optional(),
+  search: zod.coerce.string().optional(),
+});
+
+export const ListInvoicePayerAssignmentsResponse = zod.object({
+  clients: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      name: zod.string(),
+      defaultPayerId: zod.string().uuid().nullable(),
+      defaultPayerName: zod.string().nullable(),
+    }),
+  ),
+  sites: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      name: zod.string(),
+      address: zod.string(),
+      branch: zod.string(),
+      clientId: zod.string().uuid(),
+      clientName: zod.string(),
+      payerId: zod.string().uuid().nullable(),
+      payerName: zod.string().nullable(),
+      effectivePayerId: zod.string().uuid().nullable(),
+      effectivePayerName: zod.string().nullable(),
+    }),
+  ),
+});
+
+/**
+ * @summary Set client default or object-specific payer
+ */
+
+export const UpdateInvoicePayerAssignmentsBody = zod.object({
+  assignments: zod
+    .array(
+      zod.object({
+        scope: zod.enum(["client", "site"]),
+        targetId: zod.string().uuid(),
+        payerId: zod.string().uuid().nullish(),
+      }),
+    )
+    .min(1),
+});
+
+export const updateInvoicePayerAssignmentsResponseUpdatedMin = 0;
+
+export const UpdateInvoicePayerAssignmentsResponse = zod.object({
+  updated: zod.number().min(updateInvoicePayerAssignmentsResponseUpdatedMin),
+});
+
+/**
+ * @summary Preview delivered and unbilled deliveries
+ */
+export const previewInvoicesQueryActModeDefault = `with_act`;
+
+export const PreviewInvoicesQueryParams = zod.object({
+  dateFrom: zod.date(),
+  dateTo: zod.date(),
+  payerId: zod.coerce.string().uuid().optional(),
+  branch: zod.coerce.string().optional(),
+  deliveryTypes: zod.array(zod.coerce.string()).optional(),
+  actMode: zod
+    .enum(["with_act", "approved", "all"])
+    .default(previewInvoicesQueryActModeDefault),
+});
+
+export const previewInvoicesResponseSettingsDeliveryPricePerPointMin = 0;
+
+export const previewInvoicesResponseDeliveryPointsMin = 0;
+
+export const previewInvoicesResponseAdditionalOrderCountMin = 0;
+
+export const previewInvoicesResponseAdditionalOrderAmountMin = 0;
+
+export const PreviewInvoicesResponse = zod.object({
+  settings: zod.object({
+    accountingSince: zod.coerce.date(),
+    vatRate: zod.number(),
+    pricesIncludeVat: zod.boolean(),
+    deliveryPricePerPoint: zod
+      .number()
+      .min(previewInvoicesResponseSettingsDeliveryPricePerPointMin),
+  }),
+  deliveries: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      siteId: zod.string().uuid(),
+      siteName: zod.string(),
+      address: zod.string(),
+      clientId: zod.string().uuid(),
+      clientName: zod.string(),
+      payerId: zod.string().uuid().nullable(),
+      payerName: zod.string().nullable(),
+      branch: zod.string(),
+      driver: zod.string(),
+      actualDate: zod.coerce.date(),
+      deliveryType: zod.string(),
+      actStatus: zod.enum(["none", "pending", "approved"]),
+      eligible: zod.boolean(),
+      blockerReason: zod.string().nullable(),
+      additionalOrder: zod.boolean(),
+      items: zod.array(
+        zod.object({
+          productId: zod.string().uuid(),
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+          unitPrice: zod.number(),
+          lineTotal: zod.number(),
+          purchasePrice: zod.number(),
+          belowCost: zod.boolean(),
+          orderPrices: zod.array(zod.number()),
+        }),
+      ),
+      goodsAmount: zod.number(),
+      pointKey: zod.string(),
+    }),
+  ),
+  payers: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      legalName: zod.string(),
+      inn: zod.string().nullable(),
+    }),
+  ),
+  branches: zod.array(zod.string()),
+  deliveryTypes: zod.array(zod.string()),
+  deliveryPoints: zod.number().min(previewInvoicesResponseDeliveryPointsMin),
+  additionalOrderCount: zod
+    .number()
+    .min(previewInvoicesResponseAdditionalOrderCountMin),
+  additionalOrderAmount: zod
+    .number()
+    .min(previewInvoicesResponseAdditionalOrderAmountMin),
+});
+
+/**
+ * @summary List orders with malformed or missing month
+ */
+export const ListInvoiceLegacyOrdersResponseItem = zod.object({
+  id: zod.string().uuid(),
+  clientName: zod.string(),
+  createdAt: zod.coerce.date(),
+  plannedMonth: zod.string().nullable(),
+  problem: zod.string(),
+});
+export const ListInvoiceLegacyOrdersResponse = zod.array(
+  ListInvoiceLegacyOrdersResponseItem,
+);
+
+/**
+ * @summary List invoice requests
+ */
+export const ListInvoicesQueryParams = zod.object({
+  status: zod.enum(["draft", "sent", "cancelled"]).optional(),
+  payerId: zod.coerce.string().uuid().optional(),
+});
+
+export const listInvoicesResponseDeliveryPointCountMin = 0;
+
+export const ListInvoicesResponseItem = zod.object({
+  id: zod.string().uuid(),
+  payerId: zod.string().uuid(),
+  payerName: zod.string(),
+  payerInn: zod.string().nullable(),
+  periodLabel: zod.string(),
+  periodStart: zod.coerce.date(),
+  periodEnd: zod.coerce.date(),
+  invoiceDate: zod.coerce.date(),
+  branch: zod.string().nullable(),
+  deliveryTypes: zod.array(zod.string()),
+  comment: zod.string(),
+  status: zod.enum(["draft", "sent", "cancelled"]),
+  deliveryPointCount: zod
+    .number()
+    .min(listInvoicesResponseDeliveryPointCountMin),
+  subtotal: zod.number(),
+  vatAmount: zod.number(),
+  total: zod.number(),
+  createdAt: zod.coerce.date(),
+  sentAt: zod.coerce.date().nullable(),
+  cancelledAt: zod.coerce.date().nullable(),
+  cancelReason: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      productId: zod.string().uuid().nullable(),
+      lineType: zod.enum(["product", "delivery", "manual"]),
+      name: zod.string(),
+      unit: zod.string(),
+      quantity: zod.number(),
+      unitPrice: zod.number(),
+      lineTotal: zod.number(),
+      vatAmount: zod.number(),
+      purchasePrice: zod.number(),
+      belowCost: zod.boolean(),
+      sourceOrderPrices: zod.array(zod.number()),
+      originalQuantity: zod.number().nullable(),
+      originalUnitPrice: zod.number().nullable(),
+      adjustmentReason: zod.string().nullable(),
+    }),
+  ),
+  deliveries: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteId: zod.string().uuid(),
+      siteName: zod.string(),
+      siteAddress: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      driver: zod.string(),
+      actualDate: zod.coerce.date(),
+      deliveryType: zod.string(),
+      actStatus: zod.enum(["none", "pending", "approved"]),
+    }),
+  ),
+});
+export const ListInvoicesResponse = zod.array(ListInvoicesResponseItem);
+
+/**
+ * @summary Create a frozen draft from selected delivered rows
+ */
+
+export const CreateInvoiceBody = zod.object({
+  payerId: zod.string().uuid(),
+  deliveryIds: zod.array(zod.string().uuid()).min(1),
+  periodLabel: zod.string().min(1),
+  periodStart: zod.coerce.date(),
+  periodEnd: zod.coerce.date(),
+  invoiceDate: zod.coerce.date(),
+  branch: zod.string().nullish(),
+  deliveryTypes: zod.array(zod.string()).optional(),
+  comment: zod.string(),
+  actMode: zod.enum(["with_act", "approved", "all"]),
+});
+
+export const createInvoiceResponseDeliveryPointCountMin = 0;
+
+export const CreateInvoiceResponse = zod.object({
+  id: zod.string().uuid(),
+  payerId: zod.string().uuid(),
+  payerName: zod.string(),
+  payerInn: zod.string().nullable(),
+  periodLabel: zod.string(),
+  periodStart: zod.coerce.date(),
+  periodEnd: zod.coerce.date(),
+  invoiceDate: zod.coerce.date(),
+  branch: zod.string().nullable(),
+  deliveryTypes: zod.array(zod.string()),
+  comment: zod.string(),
+  status: zod.enum(["draft", "sent", "cancelled"]),
+  deliveryPointCount: zod
+    .number()
+    .min(createInvoiceResponseDeliveryPointCountMin),
+  subtotal: zod.number(),
+  vatAmount: zod.number(),
+  total: zod.number(),
+  createdAt: zod.coerce.date(),
+  sentAt: zod.coerce.date().nullable(),
+  cancelledAt: zod.coerce.date().nullable(),
+  cancelReason: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      productId: zod.string().uuid().nullable(),
+      lineType: zod.enum(["product", "delivery", "manual"]),
+      name: zod.string(),
+      unit: zod.string(),
+      quantity: zod.number(),
+      unitPrice: zod.number(),
+      lineTotal: zod.number(),
+      vatAmount: zod.number(),
+      purchasePrice: zod.number(),
+      belowCost: zod.boolean(),
+      sourceOrderPrices: zod.array(zod.number()),
+      originalQuantity: zod.number().nullable(),
+      originalUnitPrice: zod.number().nullable(),
+      adjustmentReason: zod.string().nullable(),
+    }),
+  ),
+  deliveries: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteId: zod.string().uuid(),
+      siteName: zod.string(),
+      siteAddress: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      driver: zod.string(),
+      actualDate: zod.coerce.date(),
+      deliveryType: zod.string(),
+      actStatus: zod.enum(["none", "pending", "approved"]),
+    }),
+  ),
+});
+
+/**
+ * @summary Get frozen invoice request details
+ */
+export const GetInvoiceParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const getInvoiceResponseDeliveryPointCountMin = 0;
+
+export const GetInvoiceResponse = zod.object({
+  id: zod.string().uuid(),
+  payerId: zod.string().uuid(),
+  payerName: zod.string(),
+  payerInn: zod.string().nullable(),
+  periodLabel: zod.string(),
+  periodStart: zod.coerce.date(),
+  periodEnd: zod.coerce.date(),
+  invoiceDate: zod.coerce.date(),
+  branch: zod.string().nullable(),
+  deliveryTypes: zod.array(zod.string()),
+  comment: zod.string(),
+  status: zod.enum(["draft", "sent", "cancelled"]),
+  deliveryPointCount: zod.number().min(getInvoiceResponseDeliveryPointCountMin),
+  subtotal: zod.number(),
+  vatAmount: zod.number(),
+  total: zod.number(),
+  createdAt: zod.coerce.date(),
+  sentAt: zod.coerce.date().nullable(),
+  cancelledAt: zod.coerce.date().nullable(),
+  cancelReason: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      productId: zod.string().uuid().nullable(),
+      lineType: zod.enum(["product", "delivery", "manual"]),
+      name: zod.string(),
+      unit: zod.string(),
+      quantity: zod.number(),
+      unitPrice: zod.number(),
+      lineTotal: zod.number(),
+      vatAmount: zod.number(),
+      purchasePrice: zod.number(),
+      belowCost: zod.boolean(),
+      sourceOrderPrices: zod.array(zod.number()),
+      originalQuantity: zod.number().nullable(),
+      originalUnitPrice: zod.number().nullable(),
+      adjustmentReason: zod.string().nullable(),
+    }),
+  ),
+  deliveries: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteId: zod.string().uuid(),
+      siteName: zod.string(),
+      siteAddress: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      driver: zod.string(),
+      actualDate: zod.coerce.date(),
+      deliveryType: zod.string(),
+      actStatus: zod.enum(["none", "pending", "approved"]),
+    }),
+  ),
+});
+
+/**
+ * @summary Edit draft lines or correct a submitted request
+ */
+export const UpdateInvoiceParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const updateInvoiceBodyLineUpdatesItemQuantityMin = 0;
+
+export const updateInvoiceBodyLineUpdatesItemUnitPriceMin = 0;
+
+export const updateInvoiceBodyAddLinesItemQuantityMin = 0;
+
+export const updateInvoiceBodyAddLinesItemUnitPriceMin = 0;
+
+export const UpdateInvoiceBody = zod.object({
+  periodLabel: zod.string().min(1).optional(),
+  invoiceDate: zod.coerce.date().optional(),
+  comment: zod.string().optional(),
+  lineUpdates: zod
+    .array(
+      zod.object({
+        id: zod.string().uuid(),
+        quantity: zod.number().min(updateInvoiceBodyLineUpdatesItemQuantityMin),
+        unitPrice: zod
+          .number()
+          .min(updateInvoiceBodyLineUpdatesItemUnitPriceMin),
+        reason: zod.string().min(1),
+      }),
+    )
+    .optional(),
+  addLines: zod
+    .array(
+      zod.object({
+        name: zod.string().min(1),
+        unit: zod.string(),
+        quantity: zod.number().min(updateInvoiceBodyAddLinesItemQuantityMin),
+        unitPrice: zod.number().min(updateInvoiceBodyAddLinesItemUnitPriceMin),
+        reason: zod.string().min(1),
+      }),
+    )
+    .optional(),
+  deleteLineIds: zod.array(zod.string().uuid()).optional(),
+});
+
+export const updateInvoiceResponseDeliveryPointCountMin = 0;
+
+export const UpdateInvoiceResponse = zod.object({
+  id: zod.string().uuid(),
+  payerId: zod.string().uuid(),
+  payerName: zod.string(),
+  payerInn: zod.string().nullable(),
+  periodLabel: zod.string(),
+  periodStart: zod.coerce.date(),
+  periodEnd: zod.coerce.date(),
+  invoiceDate: zod.coerce.date(),
+  branch: zod.string().nullable(),
+  deliveryTypes: zod.array(zod.string()),
+  comment: zod.string(),
+  status: zod.enum(["draft", "sent", "cancelled"]),
+  deliveryPointCount: zod
+    .number()
+    .min(updateInvoiceResponseDeliveryPointCountMin),
+  subtotal: zod.number(),
+  vatAmount: zod.number(),
+  total: zod.number(),
+  createdAt: zod.coerce.date(),
+  sentAt: zod.coerce.date().nullable(),
+  cancelledAt: zod.coerce.date().nullable(),
+  cancelReason: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      productId: zod.string().uuid().nullable(),
+      lineType: zod.enum(["product", "delivery", "manual"]),
+      name: zod.string(),
+      unit: zod.string(),
+      quantity: zod.number(),
+      unitPrice: zod.number(),
+      lineTotal: zod.number(),
+      vatAmount: zod.number(),
+      purchasePrice: zod.number(),
+      belowCost: zod.boolean(),
+      sourceOrderPrices: zod.array(zod.number()),
+      originalQuantity: zod.number().nullable(),
+      originalUnitPrice: zod.number().nullable(),
+      adjustmentReason: zod.string().nullable(),
+    }),
+  ),
+  deliveries: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteId: zod.string().uuid(),
+      siteName: zod.string(),
+      siteAddress: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      driver: zod.string(),
+      actualDate: zod.coerce.date(),
+      deliveryType: zod.string(),
+      actStatus: zod.enum(["none", "pending", "approved"]),
+    }),
+  ),
+});
+
+/**
+ * @summary Send request to accounting
+ */
+export const SubmitInvoiceParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const submitInvoiceResponseDeliveryPointCountMin = 0;
+
+export const SubmitInvoiceResponse = zod.object({
+  id: zod.string().uuid(),
+  payerId: zod.string().uuid(),
+  payerName: zod.string(),
+  payerInn: zod.string().nullable(),
+  periodLabel: zod.string(),
+  periodStart: zod.coerce.date(),
+  periodEnd: zod.coerce.date(),
+  invoiceDate: zod.coerce.date(),
+  branch: zod.string().nullable(),
+  deliveryTypes: zod.array(zod.string()),
+  comment: zod.string(),
+  status: zod.enum(["draft", "sent", "cancelled"]),
+  deliveryPointCount: zod
+    .number()
+    .min(submitInvoiceResponseDeliveryPointCountMin),
+  subtotal: zod.number(),
+  vatAmount: zod.number(),
+  total: zod.number(),
+  createdAt: zod.coerce.date(),
+  sentAt: zod.coerce.date().nullable(),
+  cancelledAt: zod.coerce.date().nullable(),
+  cancelReason: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      productId: zod.string().uuid().nullable(),
+      lineType: zod.enum(["product", "delivery", "manual"]),
+      name: zod.string(),
+      unit: zod.string(),
+      quantity: zod.number(),
+      unitPrice: zod.number(),
+      lineTotal: zod.number(),
+      vatAmount: zod.number(),
+      purchasePrice: zod.number(),
+      belowCost: zod.boolean(),
+      sourceOrderPrices: zod.array(zod.number()),
+      originalQuantity: zod.number().nullable(),
+      originalUnitPrice: zod.number().nullable(),
+      adjustmentReason: zod.string().nullable(),
+    }),
+  ),
+  deliveries: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteId: zod.string().uuid(),
+      siteName: zod.string(),
+      siteAddress: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      driver: zod.string(),
+      actualDate: zod.coerce.date(),
+      deliveryType: zod.string(),
+      actStatus: zod.enum(["none", "pending", "approved"]),
+    }),
+  ),
+});
+
+/**
+ * @summary Cancel request and return its deliveries to unbilled state
+ */
+export const CancelInvoiceParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const CancelInvoiceBody = zod.object({
+  reason: zod.string().min(1),
+});
+
+export const cancelInvoiceResponseDeliveryPointCountMin = 0;
+
+export const CancelInvoiceResponse = zod.object({
+  id: zod.string().uuid(),
+  payerId: zod.string().uuid(),
+  payerName: zod.string(),
+  payerInn: zod.string().nullable(),
+  periodLabel: zod.string(),
+  periodStart: zod.coerce.date(),
+  periodEnd: zod.coerce.date(),
+  invoiceDate: zod.coerce.date(),
+  branch: zod.string().nullable(),
+  deliveryTypes: zod.array(zod.string()),
+  comment: zod.string(),
+  status: zod.enum(["draft", "sent", "cancelled"]),
+  deliveryPointCount: zod
+    .number()
+    .min(cancelInvoiceResponseDeliveryPointCountMin),
+  subtotal: zod.number(),
+  vatAmount: zod.number(),
+  total: zod.number(),
+  createdAt: zod.coerce.date(),
+  sentAt: zod.coerce.date().nullable(),
+  cancelledAt: zod.coerce.date().nullable(),
+  cancelReason: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      productId: zod.string().uuid().nullable(),
+      lineType: zod.enum(["product", "delivery", "manual"]),
+      name: zod.string(),
+      unit: zod.string(),
+      quantity: zod.number(),
+      unitPrice: zod.number(),
+      lineTotal: zod.number(),
+      vatAmount: zod.number(),
+      purchasePrice: zod.number(),
+      belowCost: zod.boolean(),
+      sourceOrderPrices: zod.array(zod.number()),
+      originalQuantity: zod.number().nullable(),
+      originalUnitPrice: zod.number().nullable(),
+      adjustmentReason: zod.string().nullable(),
+    }),
+  ),
+  deliveries: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteId: zod.string().uuid(),
+      siteName: zod.string(),
+      siteAddress: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      driver: zod.string(),
+      actualDate: zod.coerce.date(),
+      deliveryType: zod.string(),
+      actStatus: zod.enum(["none", "pending", "approved"]),
+    }),
+  ),
+});
+
 /**
  * @summary List client orders
  */
+export const listOrdersQueryPlannedMonthRegExp = new RegExp(
+  "^(?:[0-9]{4}-(?:0[1-9]|1[0-2])|without)$",
+);
+
 export const ListOrdersQueryParams = zod.object({
   clientId: zod.coerce.string().optional(),
   isPaid: zod.coerce.boolean().optional(),
+  plannedMonth: zod.coerce
+    .string()
+    .regex(listOrdersQueryPlannedMonthRegExp)
+    .optional()
+    .describe(
+      'Effective planned month (YYYY-MM), or \"without\" for orders without a month. Omit for all.',
+    ),
 });
 
+export const listOrdersResponsePlannedMonthRegExp = new RegExp(
+  "^[0-9]{4}-(?:0[1-9]|1[0-2])$",
+);
+
 export const ListOrdersResponseItem = zod.object({
+  status: zod.enum([
+    "draft",
+    "shipped",
+    "delivered",
+    "awaiting_payment",
+    "paid",
+  ]),
+  orderNumber: zod.string(),
+  summaryId: zod.string().nullable(),
+  fulfillmentDeliveryId: zod.string().nullable(),
   id: zod.string(),
   clientId: zod.string(),
   clientName: zod.string(),
+  siteId: zod.string().nullable(),
+  siteName: zod.string().nullable(),
+  siteAddress: zod.string().nullable(),
   isPaid: zod
     .boolean()
     .describe(
-      "Вычисляется автоматически — true, если сумма платежей >= totalAmount",
+      "Статус сводного счёта имеет приоритет; без счёта сохраняется историческая оплата или сумма платежей >= totalAmount",
     ),
   paidAmount: zod.number().describe("Сумма всех платежей по заказу"),
   overpaidAmount: zod
     .number()
     .describe("Превышение суммы платежей над totalAmount (переплата)"),
   note: zod.string().nullable(),
+  source: zod.union([
+    zod.object({
+      chat: zod.string().nullable(),
+      author: zod.string().nullable(),
+      messageAt: zod.coerce.date().nullable(),
+      messageId: zod.string().nullable(),
+      text: zod.string().nullable(),
+    }),
+    zod.null(),
+  ]),
+  plannedMonth: zod
+    .string()
+    .regex(listOrdersResponsePlannedMonthRegExp)
+    .nullable()
+    .describe(
+      "Effective month; sourced from original delivery plannedDate or undated scheduleMonth when linked.",
+    ),
+  monthFromDelivery: zod
+    .boolean()
+    .describe(
+      "True when month is derived from the linked delivery and cannot be edited independently.",
+    ),
+  deliveryFromAdditionalOrder: zod
+    .boolean()
+    .describe(
+      "True only for an actual reverse deliveries.orderId link; ordinary explicit fulfillment links remain editable before billing.",
+    ),
+  additionalDeliveryParentId: zod
+    .string()
+    .uuid()
+    .nullable()
+    .describe(
+      "Selected primary delivery for a bot-created additional order, if assigned",
+    ),
+  deliveryStatus: zod
+    .union([
+      zod.literal("planned"),
+      zod.literal("undated"),
+      zod.literal("done"),
+      zod.literal("closed"),
+      zod.literal("pending_confirmation"),
+      zod.literal("rejected"),
+      zod.literal("archived"),
+      zod.literal(null),
+    ])
+    .nullish()
+    .describe("Статус связанной доставки (если доставка привязана к заказу)"),
   items: zod.array(
     zod.object({
       id: zod.string(),
@@ -4260,13 +7065,25 @@ export const ListOrdersResponse = zod.array(ListOrdersResponseItem);
 /**
  * @summary Create a client order with line items
  */
+export const createOrderBodyPlannedDeliveryDateRegExp = new RegExp(
+  "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+);
+export const createOrderBodyPlannedMonthRegExp = new RegExp(
+  "^[0-9]{4}-(?:0[1-9]|1[0-2])$",
+);
 export const createOrderBodyItemsItemQuantityExclusiveMin = 0;
 
 export const createOrderBodyItemsItemPriceMin = 0;
 
 export const CreateOrderBody = zod.object({
+  plannedDeliveryDate: zod
+    .string()
+    .regex(createOrderBodyPlannedDeliveryDateRegExp),
+  fulfillmentDeliveryId: zod.string().uuid().nullish(),
   clientId: zod.string(),
+  siteId: zod.string().nullable(),
   note: zod.string().nullish(),
+  plannedMonth: zod.string().regex(createOrderBodyPlannedMonthRegExp),
   items: zod
     .array(
       zod.object({
@@ -4278,20 +7095,84 @@ export const CreateOrderBody = zod.object({
     .min(1),
 });
 
+export const createOrderResponsePlannedMonthRegExp = new RegExp(
+  "^[0-9]{4}-(?:0[1-9]|1[0-2])$",
+);
+
 export const CreateOrderResponse = zod.object({
+  status: zod.enum([
+    "draft",
+    "shipped",
+    "delivered",
+    "awaiting_payment",
+    "paid",
+  ]),
+  orderNumber: zod.string(),
+  summaryId: zod.string().nullable(),
+  fulfillmentDeliveryId: zod.string().nullable(),
   id: zod.string(),
   clientId: zod.string(),
   clientName: zod.string(),
+  siteId: zod.string().nullable(),
+  siteName: zod.string().nullable(),
+  siteAddress: zod.string().nullable(),
   isPaid: zod
     .boolean()
     .describe(
-      "Вычисляется автоматически — true, если сумма платежей >= totalAmount",
+      "Статус сводного счёта имеет приоритет; без счёта сохраняется историческая оплата или сумма платежей >= totalAmount",
     ),
   paidAmount: zod.number().describe("Сумма всех платежей по заказу"),
   overpaidAmount: zod
     .number()
     .describe("Превышение суммы платежей над totalAmount (переплата)"),
   note: zod.string().nullable(),
+  source: zod.union([
+    zod.object({
+      chat: zod.string().nullable(),
+      author: zod.string().nullable(),
+      messageAt: zod.coerce.date().nullable(),
+      messageId: zod.string().nullable(),
+      text: zod.string().nullable(),
+    }),
+    zod.null(),
+  ]),
+  plannedMonth: zod
+    .string()
+    .regex(createOrderResponsePlannedMonthRegExp)
+    .nullable()
+    .describe(
+      "Effective month; sourced from original delivery plannedDate or undated scheduleMonth when linked.",
+    ),
+  monthFromDelivery: zod
+    .boolean()
+    .describe(
+      "True when month is derived from the linked delivery and cannot be edited independently.",
+    ),
+  deliveryFromAdditionalOrder: zod
+    .boolean()
+    .describe(
+      "True only for an actual reverse deliveries.orderId link; ordinary explicit fulfillment links remain editable before billing.",
+    ),
+  additionalDeliveryParentId: zod
+    .string()
+    .uuid()
+    .nullable()
+    .describe(
+      "Selected primary delivery for a bot-created additional order, if assigned",
+    ),
+  deliveryStatus: zod
+    .union([
+      zod.literal("planned"),
+      zod.literal("undated"),
+      zod.literal("done"),
+      zod.literal("closed"),
+      zod.literal("pending_confirmation"),
+      zod.literal("rejected"),
+      zod.literal("archived"),
+      zod.literal(null),
+    ])
+    .nullish()
+    .describe("Статус связанной доставки (если доставка привязана к заказу)"),
   items: zod.array(
     zod.object({
       id: zod.string(),
@@ -4316,20 +7197,84 @@ export const GetOrderParams = zod.object({
   id: zod.coerce.string(),
 });
 
+export const getOrderResponsePlannedMonthRegExp = new RegExp(
+  "^[0-9]{4}-(?:0[1-9]|1[0-2])$",
+);
+
 export const GetOrderResponse = zod.object({
+  status: zod.enum([
+    "draft",
+    "shipped",
+    "delivered",
+    "awaiting_payment",
+    "paid",
+  ]),
+  orderNumber: zod.string(),
+  summaryId: zod.string().nullable(),
+  fulfillmentDeliveryId: zod.string().nullable(),
   id: zod.string(),
   clientId: zod.string(),
   clientName: zod.string(),
+  siteId: zod.string().nullable(),
+  siteName: zod.string().nullable(),
+  siteAddress: zod.string().nullable(),
   isPaid: zod
     .boolean()
     .describe(
-      "Вычисляется автоматически — true, если сумма платежей >= totalAmount",
+      "Статус сводного счёта имеет приоритет; без счёта сохраняется историческая оплата или сумма платежей >= totalAmount",
     ),
   paidAmount: zod.number().describe("Сумма всех платежей по заказу"),
   overpaidAmount: zod
     .number()
     .describe("Превышение суммы платежей над totalAmount (переплата)"),
   note: zod.string().nullable(),
+  source: zod.union([
+    zod.object({
+      chat: zod.string().nullable(),
+      author: zod.string().nullable(),
+      messageAt: zod.coerce.date().nullable(),
+      messageId: zod.string().nullable(),
+      text: zod.string().nullable(),
+    }),
+    zod.null(),
+  ]),
+  plannedMonth: zod
+    .string()
+    .regex(getOrderResponsePlannedMonthRegExp)
+    .nullable()
+    .describe(
+      "Effective month; sourced from original delivery plannedDate or undated scheduleMonth when linked.",
+    ),
+  monthFromDelivery: zod
+    .boolean()
+    .describe(
+      "True when month is derived from the linked delivery and cannot be edited independently.",
+    ),
+  deliveryFromAdditionalOrder: zod
+    .boolean()
+    .describe(
+      "True only for an actual reverse deliveries.orderId link; ordinary explicit fulfillment links remain editable before billing.",
+    ),
+  additionalDeliveryParentId: zod
+    .string()
+    .uuid()
+    .nullable()
+    .describe(
+      "Selected primary delivery for a bot-created additional order, if assigned",
+    ),
+  deliveryStatus: zod
+    .union([
+      zod.literal("planned"),
+      zod.literal("undated"),
+      zod.literal("done"),
+      zod.literal("closed"),
+      zod.literal("pending_confirmation"),
+      zod.literal("rejected"),
+      zod.literal("archived"),
+      zod.literal(null),
+    ])
+    .nullish()
+    .describe("Статус связанной доставки (если доставка привязана к заказу)"),
   items: zod.array(
     zod.object({
       id: zod.string(),
@@ -4354,12 +7299,28 @@ export const UpdateOrderParams = zod.object({
   id: zod.coerce.string(),
 });
 
+export const updateOrderBodyPlannedMonthRegExp = new RegExp(
+  "^[0-9]{4}-(?:0[1-9]|1[0-2])$",
+);
 export const updateOrderBodyItemsItemQuantityExclusiveMin = 0;
 
 export const updateOrderBodyItemsItemPriceMin = 0;
 
 export const UpdateOrderBody = zod.object({
+  additionalDeliveryParentId: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Reassign a bot-created additional order to an active primary delivery for the same site",
+    ),
+  fulfillmentDeliveryId: zod.string().uuid().nullish(),
+  siteId: zod.string().nullish(),
   note: zod.string().nullish(),
+  plannedMonth: zod
+    .string()
+    .regex(updateOrderBodyPlannedMonthRegExp)
+    .optional(),
   items: zod
     .array(
       zod.object({
@@ -4375,20 +7336,84 @@ export const UpdateOrderBody = zod.object({
     ),
 });
 
+export const updateOrderResponsePlannedMonthRegExp = new RegExp(
+  "^[0-9]{4}-(?:0[1-9]|1[0-2])$",
+);
+
 export const UpdateOrderResponse = zod.object({
+  status: zod.enum([
+    "draft",
+    "shipped",
+    "delivered",
+    "awaiting_payment",
+    "paid",
+  ]),
+  orderNumber: zod.string(),
+  summaryId: zod.string().nullable(),
+  fulfillmentDeliveryId: zod.string().nullable(),
   id: zod.string(),
   clientId: zod.string(),
   clientName: zod.string(),
+  siteId: zod.string().nullable(),
+  siteName: zod.string().nullable(),
+  siteAddress: zod.string().nullable(),
   isPaid: zod
     .boolean()
     .describe(
-      "Вычисляется автоматически — true, если сумма платежей >= totalAmount",
+      "Статус сводного счёта имеет приоритет; без счёта сохраняется историческая оплата или сумма платежей >= totalAmount",
     ),
   paidAmount: zod.number().describe("Сумма всех платежей по заказу"),
   overpaidAmount: zod
     .number()
     .describe("Превышение суммы платежей над totalAmount (переплата)"),
   note: zod.string().nullable(),
+  source: zod.union([
+    zod.object({
+      chat: zod.string().nullable(),
+      author: zod.string().nullable(),
+      messageAt: zod.coerce.date().nullable(),
+      messageId: zod.string().nullable(),
+      text: zod.string().nullable(),
+    }),
+    zod.null(),
+  ]),
+  plannedMonth: zod
+    .string()
+    .regex(updateOrderResponsePlannedMonthRegExp)
+    .nullable()
+    .describe(
+      "Effective month; sourced from original delivery plannedDate or undated scheduleMonth when linked.",
+    ),
+  monthFromDelivery: zod
+    .boolean()
+    .describe(
+      "True when month is derived from the linked delivery and cannot be edited independently.",
+    ),
+  deliveryFromAdditionalOrder: zod
+    .boolean()
+    .describe(
+      "True only for an actual reverse deliveries.orderId link; ordinary explicit fulfillment links remain editable before billing.",
+    ),
+  additionalDeliveryParentId: zod
+    .string()
+    .uuid()
+    .nullable()
+    .describe(
+      "Selected primary delivery for a bot-created additional order, if assigned",
+    ),
+  deliveryStatus: zod
+    .union([
+      zod.literal("planned"),
+      zod.literal("undated"),
+      zod.literal("done"),
+      zod.literal("closed"),
+      zod.literal("pending_confirmation"),
+      zod.literal("rejected"),
+      zod.literal("archived"),
+      zod.literal(null),
+    ])
+    .nullish()
+    .describe("Статус связанной доставки (если доставка привязана к заказу)"),
   items: zod.array(
     zod.object({
       id: zod.string(),
@@ -4407,7 +7432,11 @@ export const UpdateOrderResponse = zod.object({
 });
 
 /**
- * @summary Delete an order (only if nothing has been shipped)
+ * Bot-created additional orders with a linked delivery can be deleted
+ * only before completion and before any act is uploaded. Their delivery
+ * is archived and detached from the order so its planning history remains.
+ * Other delivery-linked orders cannot be deleted.
+ * @summary Delete an order when it has no shipments or payments
  */
 export const DeleteOrderParams = zod.object({
   id: zod.coerce.string(),
@@ -4449,20 +7478,84 @@ export const CreateOrderPaymentBody = zod.object({
   note: zod.string().nullish(),
 });
 
+export const createOrderPaymentResponsePlannedMonthRegExp = new RegExp(
+  "^[0-9]{4}-(?:0[1-9]|1[0-2])$",
+);
+
 export const CreateOrderPaymentResponse = zod.object({
+  status: zod.enum([
+    "draft",
+    "shipped",
+    "delivered",
+    "awaiting_payment",
+    "paid",
+  ]),
+  orderNumber: zod.string(),
+  summaryId: zod.string().nullable(),
+  fulfillmentDeliveryId: zod.string().nullable(),
   id: zod.string(),
   clientId: zod.string(),
   clientName: zod.string(),
+  siteId: zod.string().nullable(),
+  siteName: zod.string().nullable(),
+  siteAddress: zod.string().nullable(),
   isPaid: zod
     .boolean()
     .describe(
-      "Вычисляется автоматически — true, если сумма платежей >= totalAmount",
+      "Статус сводного счёта имеет приоритет; без счёта сохраняется историческая оплата или сумма платежей >= totalAmount",
     ),
   paidAmount: zod.number().describe("Сумма всех платежей по заказу"),
   overpaidAmount: zod
     .number()
     .describe("Превышение суммы платежей над totalAmount (переплата)"),
   note: zod.string().nullable(),
+  source: zod.union([
+    zod.object({
+      chat: zod.string().nullable(),
+      author: zod.string().nullable(),
+      messageAt: zod.coerce.date().nullable(),
+      messageId: zod.string().nullable(),
+      text: zod.string().nullable(),
+    }),
+    zod.null(),
+  ]),
+  plannedMonth: zod
+    .string()
+    .regex(createOrderPaymentResponsePlannedMonthRegExp)
+    .nullable()
+    .describe(
+      "Effective month; sourced from original delivery plannedDate or undated scheduleMonth when linked.",
+    ),
+  monthFromDelivery: zod
+    .boolean()
+    .describe(
+      "True when month is derived from the linked delivery and cannot be edited independently.",
+    ),
+  deliveryFromAdditionalOrder: zod
+    .boolean()
+    .describe(
+      "True only for an actual reverse deliveries.orderId link; ordinary explicit fulfillment links remain editable before billing.",
+    ),
+  additionalDeliveryParentId: zod
+    .string()
+    .uuid()
+    .nullable()
+    .describe(
+      "Selected primary delivery for a bot-created additional order, if assigned",
+    ),
+  deliveryStatus: zod
+    .union([
+      zod.literal("planned"),
+      zod.literal("undated"),
+      zod.literal("done"),
+      zod.literal("closed"),
+      zod.literal("pending_confirmation"),
+      zod.literal("rejected"),
+      zod.literal("archived"),
+      zod.literal(null),
+    ])
+    .nullish()
+    .describe("Статус связанной доставки (если доставка привязана к заказу)"),
   items: zod.array(
     zod.object({
       id: zod.string(),
@@ -4531,7 +7624,7 @@ export const ListShipmentsResponseItem = zod.object({
 export const ListShipmentsResponse = zod.array(ListShipmentsResponseItem);
 
 /**
- * @summary Create a shipment against a paid order; validates against remaining order quantities and creates "out" stock movements
+ * @summary Create a shipment against an unbilled unpaid order; validates remaining quantities and creates "out" stock movements
  */
 export const createShipmentBodyItemsItemQuantityExclusiveMin = 0;
 
@@ -4815,23 +7908,50 @@ export const DeleteShipmentResponse = zod.object({
 /**
  * @summary Get план-факт delivery statistics for a month
  */
+export const getDeliveryDashboardSummaryQueryMonthMin = 7;
+export const getDeliveryDashboardSummaryQueryMonthMax = 7;
+
+export const getDeliveryDashboardSummaryQueryMonthRegExp = new RegExp(
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
+);
+
 export const GetDeliveryDashboardSummaryQueryParams = zod.object({
   month: zod.coerce
     .string()
+    .min(getDeliveryDashboardSummaryQueryMonthMin)
+    .max(getDeliveryDashboardSummaryQueryMonthMax)
+    .regex(getDeliveryDashboardSummaryQueryMonthRegExp)
     .optional()
     .describe("Format YYYY-MM, defaults to current month"),
 });
 
-export const getDeliveryDashboardSummaryResponseOverdueDeliveriesItemScheduleMonthRegExp =
-  new RegExp("^\\d{4}-(0[1-9]|1[0-2])$");
+export const getDeliveryDashboardSummaryResponseMonthMin = 7;
+export const getDeliveryDashboardSummaryResponseMonthMax = 7;
+
+export const getDeliveryDashboardSummaryResponseMonthRegExp = new RegExp(
+  "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
+);
+export const getDeliveryDashboardSummaryResponseOverdueDeliveriesItemScheduleMonthOneMin = 7;
+export const getDeliveryDashboardSummaryResponseOverdueDeliveriesItemScheduleMonthOneMax = 7;
+
+export const getDeliveryDashboardSummaryResponseOverdueDeliveriesItemScheduleMonthOneRegExp =
+  new RegExp("^[1-9]\\d{3}-(0[1-9]|1[0-2])$");
 export const getDeliveryDashboardSummaryResponseOverdueDeliveriesItemAdditionalOrderItemsItemQuantityExclusiveMin = 0;
 
-export const getDeliveryDashboardSummaryResponseTodayDeliveriesItemScheduleMonthRegExp =
-  new RegExp("^\\d{4}-(0[1-9]|1[0-2])$");
+export const getDeliveryDashboardSummaryResponseTodayDeliveriesItemScheduleMonthOneMin = 7;
+export const getDeliveryDashboardSummaryResponseTodayDeliveriesItemScheduleMonthOneMax = 7;
+
+export const getDeliveryDashboardSummaryResponseTodayDeliveriesItemScheduleMonthOneRegExp =
+  new RegExp("^[1-9]\\d{3}-(0[1-9]|1[0-2])$");
 export const getDeliveryDashboardSummaryResponseTodayDeliveriesItemAdditionalOrderItemsItemQuantityExclusiveMin = 0;
 
 export const GetDeliveryDashboardSummaryResponse = zod.object({
-  month: zod.string(),
+  month: zod
+    .string()
+    .min(getDeliveryDashboardSummaryResponseMonthMin)
+    .max(getDeliveryDashboardSummaryResponseMonthMax)
+    .regex(getDeliveryDashboardSummaryResponseMonthRegExp)
+    .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
   totalScheduled: zod.number(),
   undatedCount: zod
     .number()
@@ -4858,6 +7978,12 @@ export const GetDeliveryDashboardSummaryResponse = zod.object({
       siteId: zod.string(),
       siteName: zod.string(),
       siteAddress: zod.string(),
+      tradeNetworkName: zod
+        .string()
+        .nullish()
+        .describe(
+          "Торговая сеть из торгового названия объекта, не клиент-юрлицо",
+        ),
       clientId: zod
         .string()
         .uuid()
@@ -4900,11 +8026,21 @@ export const GetDeliveryDashboardSummaryResponse = zod.object({
           "Тип поставки для этой доставки; null означает использовать значение объекта",
         ),
       scheduleMonth: zod
-        .string()
-        .regex(
-          getDeliveryDashboardSummaryResponseOverdueDeliveriesItemScheduleMonthRegExp,
-        )
-        .nullable()
+        .union([
+          zod
+            .string()
+            .min(
+              getDeliveryDashboardSummaryResponseOverdueDeliveriesItemScheduleMonthOneMin,
+            )
+            .max(
+              getDeliveryDashboardSummaryResponseOverdueDeliveriesItemScheduleMonthOneMax,
+            )
+            .regex(
+              getDeliveryDashboardSummaryResponseOverdueDeliveriesItemScheduleMonthOneRegExp,
+            )
+            .describe("Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12"),
+          zod.null(),
+        ])
         .describe(
           "Месяц владения строкой графика; null возможен только у legacy rows",
         ),
@@ -4948,6 +8084,27 @@ export const GetDeliveryDashboardSummaryResponse = zod.object({
         ),
       rescheduledBy: zod.string().nullable(),
       rescheduledAt: zod.coerce.date().nullable(),
+      additionalOrderStatus: zod
+        .union([
+          zod.literal("pending_confirmation"),
+          zod.literal("confirmed"),
+          zod.literal("rejected"),
+          zod.literal(null),
+        ])
+        .nullable()
+        .describe(
+          "Review state for a bot-created additional order; null means no review is required",
+        ),
+      confirmReason: zod
+        .string()
+        .nullable()
+        .describe("Why the additional order requires logistician confirmation"),
+      rejectReason: zod
+        .string()
+        .nullish()
+        .describe(
+          "Logistician comment explaining why the additional order was rejected",
+        ),
       photosCount: zod.number().describe("Количество приложенных фото-актов"),
       createdAt: zod.coerce.date(),
       archivedAt: zod.coerce.date().nullable(),
@@ -4991,6 +8148,12 @@ export const GetDeliveryDashboardSummaryResponse = zod.object({
         siteId: zod.string(),
         siteName: zod.string(),
         siteAddress: zod.string(),
+        tradeNetworkName: zod
+          .string()
+          .nullish()
+          .describe(
+            "Торговая сеть из торгового названия объекта, не клиент-юрлицо",
+          ),
         clientId: zod
           .string()
           .uuid()
@@ -5035,11 +8198,23 @@ export const GetDeliveryDashboardSummaryResponse = zod.object({
             "Тип поставки для этой доставки; null означает использовать значение объекта",
           ),
         scheduleMonth: zod
-          .string()
-          .regex(
-            getDeliveryDashboardSummaryResponseTodayDeliveriesItemScheduleMonthRegExp,
-          )
-          .nullable()
+          .union([
+            zod
+              .string()
+              .min(
+                getDeliveryDashboardSummaryResponseTodayDeliveriesItemScheduleMonthOneMin,
+              )
+              .max(
+                getDeliveryDashboardSummaryResponseTodayDeliveriesItemScheduleMonthOneMax,
+              )
+              .regex(
+                getDeliveryDashboardSummaryResponseTodayDeliveriesItemScheduleMonthOneRegExp,
+              )
+              .describe(
+                "Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12",
+              ),
+            zod.null(),
+          ])
           .describe(
             "Месяц владения строкой графика; null возможен только у legacy rows",
           ),
@@ -5083,6 +8258,29 @@ export const GetDeliveryDashboardSummaryResponse = zod.object({
           ),
         rescheduledBy: zod.string().nullable(),
         rescheduledAt: zod.coerce.date().nullable(),
+        additionalOrderStatus: zod
+          .union([
+            zod.literal("pending_confirmation"),
+            zod.literal("confirmed"),
+            zod.literal("rejected"),
+            zod.literal(null),
+          ])
+          .nullable()
+          .describe(
+            "Review state for a bot-created additional order; null means no review is required",
+          ),
+        confirmReason: zod
+          .string()
+          .nullable()
+          .describe(
+            "Why the additional order requires logistician confirmation",
+          ),
+        rejectReason: zod
+          .string()
+          .nullish()
+          .describe(
+            "Logistician comment explaining why the additional order was rejected",
+          ),
         photosCount: zod.number().describe("Количество приложенных фото-актов"),
         createdAt: zod.coerce.date(),
         archivedAt: zod.coerce.date().nullable(),

@@ -63,6 +63,7 @@ export function useUpload(options: UseUploadOptions = {}) {
   const requestUploadUrl = useCallback(
     async (file: File): Promise<UploadResponse> => {
       const response = await fetch(`${basePath}/uploads/request-url`, {
+        signal: AbortSignal.timeout(30_000),
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -88,6 +89,7 @@ export function useUpload(options: UseUploadOptions = {}) {
   const uploadToPresignedUrl = useCallback(
     async (file: File, uploadURL: string): Promise<void> => {
       const response = await fetch(uploadURL, {
+        signal: AbortSignal.timeout(120_000),
         method: 'PUT',
         body: file,
         headers: {
@@ -119,7 +121,9 @@ export function useUpload(options: UseUploadOptions = {}) {
         options.onSuccess?.(uploadResponse);
         return uploadResponse;
       } catch (err) {
-        const error = err instanceof Error ? err : new Error('Upload failed');
+        const error = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+          ? new Error('Время загрузки истекло. Проверьте соединение и повторите загрузку файла.')
+          : err instanceof Error ? err : new Error('Upload failed');
         setError(error);
         options.onError?.(error);
         return null;

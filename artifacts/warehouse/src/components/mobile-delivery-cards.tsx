@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import {
   MessageSquareText,
   FileText,
+  Eye,
   CheckCircle2,
   AlertTriangle,
   Loader2,
@@ -12,6 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { getMonthDateBounds, toDateInputValue, confirmPlannedDate } from "@/lib/delivery-workspace";
 import type { JoinedDelivery } from "@/pages/deliveries";
 import { cn } from "@/lib/utils";
+import { AdditionalOrderReviewPanel } from "@/components/additional-order-review-panel";
 import {
   AdditionalOrderItems,
   AdditionalOrderLabel,
@@ -192,7 +194,7 @@ export function MobileLogisticianCard({
             <Link href={`/sites/${delivery.siteId}`} className="font-semibold text-primary text-base line-clamp-2 leading-tight">
               {delivery.siteName}
             </Link>
-            {(delivery.hasAdditionalOrders || isAdditionalDelivery(delivery)) && (
+            {isAdditionalDelivery(delivery) && (
               <div className="mt-1 flex flex-col items-start gap-1">
                 <AdditionalOrderLabel
                   delivery={delivery}
@@ -200,6 +202,11 @@ export function MobileLogisticianCard({
                 />
                 <AdditionalOrderItems
                   items={delivery.additionalOrderItems}
+                  compact
+                />
+                <AdditionalOrderReviewPanel
+                  delivery={delivery}
+                  canReview
                   compact
                 />
               </div>
@@ -257,11 +264,19 @@ export function MobileLogisticianCard({
           variant={hasPhotos ? "outline" : "secondary"}
           className="h-11 w-full text-sm font-medium relative"
           onClick={() => onOpenPhotos(delivery)}
-          disabled={!delivery.actualDate}
+          disabled={!delivery.actualDate && !hasPhotos}
+          title={hasPhotos ? `Просмотр актов (${delivery.photosCount})` : "Загрузить акт"}
+          aria-label={hasPhotos ? `Просмотр актов (${delivery.photosCount})` : "Загрузить акт"}
           data-testid={`mobile-card-button-acts-${delivery.id}`}
         >
-          <FileText className={cn("h-4 w-4 mr-2", hasPhotos ? "text-emerald-600" : "text-muted-foreground")} />
-          {hasPhotos ? `Акты (${delivery.photosCount})` : "Загрузить акт"}
+          {hasPhotos ? (
+            <Eye className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+          ) : (
+            <>
+              <FileText className="h-4 w-4 mr-2 text-muted-foreground" aria-hidden="true" />
+              Загрузить акт
+            </>
+          )}
         </Button>
       </div>
 
@@ -353,7 +368,7 @@ export function MobileManagerTable({
                   <Link href={`/sites/${delivery.siteId}`} className="line-clamp-2 text-primary hover:underline">
                     {delivery.siteName}
                   </Link>
-                  {(delivery.hasAdditionalOrders || isAdditionalDelivery(delivery)) && (
+                  {isAdditionalDelivery(delivery) && (
                     <AdditionalOrderLabel delivery={delivery} />
                   )}
                 </div>

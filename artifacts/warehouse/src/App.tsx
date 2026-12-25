@@ -6,6 +6,7 @@ import { publishableKeyFromHost } from "@clerk/react/internal";
 import { shadcn } from "@clerk/themes";
 import { ruRU } from "@clerk/localizations";
 import { Toaster } from "@/components/ui/toaster";
+import { VersionNotice } from "@/components/version-notice";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Layout } from "@/components/layout";
 import { NoAccessibleSections } from "@/components/no-accessible-sections";
@@ -28,12 +29,17 @@ import Shipments from "@/pages/shipments";
 import ShipmentDetail from "@/pages/shipment-detail";
 import ShipmentPrint from "@/pages/shipment-print";
 import OrderPrint from "@/pages/order-print";
+import OrderSummaries from "@/pages/order-summaries";
+import OrderSummaryDetail from "@/pages/order-summary-detail";
+import OrderSummaryPrint from "@/pages/order-summary-print";
 import Users from "@/pages/users";
 import SessionSwitchPage from "@/pages/session-switch";
 import Audit from "@/pages/audit";
 import MyDeliveries from "@/pages/my-deliveries";
 import MySites from "@/pages/my-sites";
 import Inventory from "@/pages/inventory";
+import Stock from "@/pages/stock";
+import { InvoiceDetailPage, InvoicesPage } from "@/pages/invoices";
 import { PermissionsProvider, usePermissions } from "@/hooks/use-permissions";
 import type { Section } from "@workspace/api-client-react";
 
@@ -87,6 +93,8 @@ const clerkAppearance = {
     borderRadius: "0.25rem",
   },
   elements: {
+    // Layout already shows the actor banner and an explicit return action.
+    impersonationFab: "!hidden",
     rootBox: "w-full flex justify-center",
     cardBox: "bg-white rounded-2xl w-[440px] max-w-full overflow-hidden shadow-lg",
     card: "!shadow-none !border-0 !bg-transparent !rounded-none",
@@ -299,6 +307,15 @@ function DriverOnly({ component: Component }: { component: React.ComponentType }
   return <Component />;
 }
 
+function InvoiceAccess({ component: Component }: { component: React.ComponentType }) {
+  const { user, isLoading } = usePermissions();
+  if (isLoading) return null;
+  if (!user || !["admin", "logistician", "manager"].includes(user.role)) {
+    return <Redirect to="/" />;
+  }
+  return <Component />;
+}
+
 function DeliveryEditorOnly({
   component: Component,
 }: {
@@ -333,9 +350,14 @@ function AuthenticatedApp() {
           <Route path="/clients"><SectionOnly section="clients" component={Clients} /></Route>
           <Route path="/orders"><SectionOnly section="orders" component={Orders} /></Route>
           <Route path="/orders/:id"><SectionOnly section="orders" component={OrderDetail} /></Route>
+          <Route path="/order-summaries"><SectionOnly section="orders" component={OrderSummaries} /></Route>
+          <Route path="/order-summaries/:id"><SectionOnly section="orders" component={OrderSummaryDetail} /></Route>
           <Route path="/shipments"><SectionOnly section="shipments" component={Shipments} /></Route>
           <Route path="/shipments/:id"><SectionOnly section="shipments" component={ShipmentDetail} /></Route>
           <Route path="/inventory"><SectionOnly section="inventory" component={Inventory} /></Route>
+          <Route path="/stock"><AdminOnly component={Stock} /></Route>
+          <Route path="/invoices/:id"><InvoiceAccess component={InvoiceDetailPage} /></Route>
+          <Route path="/invoices"><InvoiceAccess component={InvoicesPage} /></Route>
           <Route path="/users">
             <AdminOnly component={Users} />
           </Route>
@@ -420,6 +442,9 @@ function ClerkProviderWithRoutes() {
           <Route path="/orders/:id/print">
             <ProtectedPrintRoute component={OrderPrint} />
           </Route>
+          <Route path="/order-summaries/:id/print">
+            <ProtectedPrintRoute component={OrderSummaryPrint} />
+          </Route>
           <Route path="/receipts/:id/print">
             <ProtectedPrintRoute component={GoodsReceiptPrint} />
           </Route>
@@ -438,6 +463,7 @@ function ClerkProviderWithRoutes() {
 function App() {
   return (
     <TooltipProvider>
+      <VersionNotice />
       <WouterRouter base={basePath}>
         <ClerkProviderWithRoutes />
       </WouterRouter>

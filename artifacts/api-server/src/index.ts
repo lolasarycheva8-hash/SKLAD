@@ -2,10 +2,17 @@ import { pool } from "@workspace/db";
 
 import app from "./app";
 import { backfillLegacyReviewAuthorNames } from "./lib/backfill-legacy-review-author-names";
+import { backfillAutumnOrderDeliveries } from "./lib/backfill-autumn-order-deliveries";
 import { logger } from "./lib/logger";
 import { startProductionDeliveryUploadCleanupScheduler } from "./lib/delivery-upload-cleanup-runtime";
-import { startBulkSiteImportSlowWindowCleanup } from "./lib/bulk-site-import-slow-cleanup";
-import { cleanupExpiredBulkSiteImportSlowWindows } from "./lib/bulk-site-import-slow-store";
+import {
+  startBulkSiteImportSlowSignalRedelivery,
+  startBulkSiteImportSlowWindowCleanup,
+} from "./lib/bulk-site-import-slow-cleanup";
+import {
+  cleanupExpiredBulkSiteImportSlowWindows,
+  dispatchBulkSiteImportSlowSignals,
+} from "./lib/bulk-site-import-slow-store";
 
 const rawPort = process.env["PORT"];
 
@@ -22,6 +29,10 @@ if (Number.isNaN(port) || port <= 0) {
 }
 
 async function main() {
+  const autumnDeliveryCount = await backfillAutumnOrderDeliveries(pool);
+  if (autumnDeliveryCount > 0) {
+    logger.info({ count: autumnDeliveryCount }, "Backfilled approved autumn orders as undated deliveries");
+  }
   const backfilledLegacyReviewAuthorCount =
     await backfillLegacyReviewAuthorNames(pool);
   if (backfilledLegacyReviewAuthorCount > 0) {
@@ -42,6 +53,11 @@ async function main() {
     startBulkSiteImportSlowWindowCleanup({
       cleanup: cleanupExpiredBulkSiteImportSlowWindows,
       onError: () => logger.error("Failed to clean up bulk site import slow windows"),
+    });
+    startBulkSiteImportSlowSignalRedelivery({
+      dispatch: () => dispatchBulkSiteImportSlowSignals(),
+      // Do not log SQL errors: their bindings may contain sensitive values.
+      onError: () => logger.error("Failed to deliver queued bulk site import slow signals"),
     });
   });
 }

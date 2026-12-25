@@ -26,6 +26,7 @@
 - [Synchronizing data-backed UI counters](data-backed-counter-sync.md) — browser smoke must wait for fixture-backed counts, not merely for an element initially rendered with zero.
 - [Legacy similarity reviews](legacy-similarity-reviews.md) — keep name-derived group keys out of URLs and invalidate reviews when group membership changes.
 - [Cleanup commit-failure fixtures](cleanup-commit-failure-fixtures.md) — arm after object deletion, fail only the dedicated client's actual COMMIT, then recover on a fresh connection.
+- [Cleanup status fixture locking](cleanup-status-fixture-locking.md) — status-only fixtures must not wait for the full storage cleanup run; protect snapshot and restoration with the writer's lock.
 - [Clerk actor-session switching](clerk-actor-session-switching.md) — switch through an unprotected route; protected pages unmount after session end, and external actor URLs may reject dev origins.
 - [Safe Pino error serialization](safe-pino-error-serialization.md) — stdSerializers.err flattens cause text and copies enumerable Error fields; explicitly allow-list safe fields.
 - [Drizzle PostgreSQL errors](drizzle-postgres-errors.md) — constraint metadata may live on a wrapped cause; map expected conflicts by code plus constraint name.
@@ -45,7 +46,25 @@
 - [PostgreSQL query-failure fixtures](postgres-query-failure-fixtures.md) — inject failures through the original pg query method; a bare rejected Promise can leave request lifecycle state hanging.
 - [Constraint rollout on existing data](constraint-rollout-existing-data.md) — production DDL belongs to Publish, never build hooks; failed Promote does not prove the DB is unchanged.
 - [SheetJS CSV fixtures in jsdom](sheetjs-csv-fixtures-jsdom.md) — build CSV File bytes with XLSX.write; hand-encoded buffers can produce empty headers only under Vitest/jsdom.
+- [SheetJS Node ESM](sheetjs-node-esm.md) — read workbook bytes with node:fs; uninitialized filesystem adapters can report misleading missing-file errors.
 - [Tailwind CSS variables](tailwind-css-variables.md) — legacy bracket shorthand can compile into invalid CSS; use explicit var() and inspect generated styles.
 - [Storage log import trust](storage-log-import-trust.md) — reject opaque imported log builders by default; approving a metrics builder must not grant sanitizer privileges.
 - [Radix jsdom verification limits](radix-jsdom-check-limits.md) — Select interaction tests can stall beyond their timeout; distinguish incomplete UI checks from verified API behavior.
 - [Additional delivery orders](additional-delivery-orders.md) — atomic client order plus linked delivery; independent execution and retention during schedule replacement.
+- [Asset filename encoding](asset-filename-encoding.md) — use ASCII filenames for downloadable asset registration; localized titles remain supported.
+- [Product import identity](product-import-identity.md) — blank SKU is not identity; reject ambiguous names rather than merging rows or guessing.
+- [Bundled integration runtime imports](bundled-integration-runtime.md) — importing production cleanup runtime in /tmp test bundles initializes logging before it can be mocked.
+- [Logistician catalogue/order access](logistician-catalog-order-access.md) — role-wide product/order editing; categories remain read-only, including embedded controls.
+- [Locale month formatting](locale-month-format.md) — Intl en-CA output is not an ISO contract; build YYYY-MM from parts and reject malformed month queries.
+- [Historical client-name repair](historical-client-name-repair.md) — visual duplicates are not proof of shared identity; preserve IDs and links rather than auto-merging.
+- [Client Unicode policy](client-unicode-policy.md) — reject additional controls explicitly; never generalize invisible-character removal to meaningful Unicode.
+- [Backup recovery target](backup-recovery-target.md) — user accepts up to one day of lost changes; daily recovery target, not evidence of configured backups.
+- [Browser test execution limits](browser-test-execution-limits.md) — split renewal checks into short actions; long waits can reset the browser, so keep fixture cleanup independent.
+- [Published update notice](published-update-notice.md) — never force reload during user edits; initial rollout requires users to load the feature once.
+- [Client summary billing](client-summary-billing.md) — five order statuses, delivery plus act, consolidated billing and manual paid propagation to all source orders.
+- [Inventory template scope](inventory-template-scope.md) — user confirmed adding equipment, consumables and spare parts here; download-first templates and exact company dropdown.
+- [Schedule Excel corrections](schedule-excel-corrections.md) — corrected files must preserve driver work and order links; omitted deliveries stay, new rows require confirmation.
+- [Period uncompleted deliveries](period-uncompleted-deliveries.md) — early future deliveries must not hide missed deliveries from the period plan.
+- [Driver day selection](driver-day-selection.md) — follow Moscow today without moving explicit date selections or interrupting act uploads.
+- [Slow-import signal outbox](slow-signal-outbox.md) — signal commits with the counter; delete only after acknowledged (sync) output, at-least-once with signalId.
+- [Bot service API](bot-service-api.md) — drivers by phone, stores by store code, done only with photo; reuse web routes in-process.

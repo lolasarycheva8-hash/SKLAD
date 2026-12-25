@@ -15,6 +15,7 @@ import {
   GetShipmentOrderLookupResponse,
   ListInventorySiteLookupResponse,
   ListOrderClientLookupResponse,
+  ListOrderSiteLookupResponse,
   ListOrderProductLookupResponse,
   ListOrderShipmentLookupParams,
   ListOrderShipmentLookupResponse,
@@ -131,6 +132,23 @@ router.get(
         rows.map((row) => ({ ...row, price: Number(row.price) })),
       ),
     );
+  },
+);
+
+router.get(
+  "/lookups/order-sites",
+  requireSectionAccess("orders"),
+  async (_req, res): Promise<void> => {
+    const rows = await db
+      .select({
+        id: sitesTable.id,
+        name: sitesTable.name,
+        address: sitesTable.address,
+        clientId: sitesTable.clientId,
+      })
+      .from(sitesTable)
+      .orderBy(sitesTable.name);
+    res.json(ListOrderSiteLookupResponse.parse(rows));
   },
 );
 

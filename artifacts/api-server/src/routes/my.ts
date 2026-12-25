@@ -44,6 +44,12 @@ router.get("/my/deliveries", async (req, res): Promise<void> => {
   const conditions = [isNull(deliveriesTable.archivedAt)];
   if (access === "driver" && user) {
     conditions.push(eq(deliveriesTable.driverUserId, user.id));
+    conditions.push(
+      or(
+        isNull(deliveriesTable.additionalOrderStatus),
+        eq(deliveriesTable.additionalOrderStatus, "confirmed"),
+      )!,
+    );
   } else if (siteIds && siteIds.length > 0) {
     conditions.push(inArray(deliveriesTable.siteId, siteIds));
   }
@@ -70,6 +76,8 @@ router.get("/my/deliveries", async (req, res): Promise<void> => {
       delivery: deliveriesTable,
       siteName: sitesTable.name,
       siteAddress: sitesTable.address,
+      tradeNetworkName: sitesTable.customer,
+      siteDeliveryType: sitesTable.deliveryType,
       clientId: sitesTable.clientId,
       clientName: sitesTable.client,
       managerContact: sitesTable.managerContact,
@@ -85,12 +93,13 @@ router.get("/my/deliveries", async (req, res): Promise<void> => {
   const counts = await photosCountMap(rows.map((row) => row.delivery.id));
   const enrichment = await deliveryDtoEnrichmentMap(
     rows.map((row) => row.delivery.id),
+    { excludeUnconfirmedAdditionalOrders: access === "driver" },
   );
   res.json(
     ListMyDeliveriesResponse.parse(
       rows.map((row) =>
         toDeliveryDto(
-          row.delivery,
+          { ...row.delivery, deliveryType: row.delivery.deliveryType ?? row.siteDeliveryType },
           row.siteName,
           row.siteAddress,
           counts.get(row.delivery.id) ?? 0,
@@ -98,6 +107,7 @@ router.get("/my/deliveries", async (req, res): Promise<void> => {
           row.managerContact || null,
           {
             ...(enrichment.get(row.delivery.id) ?? {}),
+            tradeNetworkName: row.tradeNetworkName,
             clientId: row.clientId,
             clientName: row.clientName,
           },
@@ -139,6 +149,13 @@ router.post("/my/deliveries/:id/done", async (req, res): Promise<void> => {
     res.status(403).json({ error: "Это доставка другого водителя" });
     return;
   }
+  if (
+    existing.additionalOrderStatus === "pending_confirmation" ||
+    existing.additionalOrderStatus === "rejected"
+  ) {
+    res.status(409).json({ error: "Дополнительный заказ ещё не подтверждён логистом" });
+    return;
+  }
   if (existing.actualDate) {
     res.status(400).json({ error: "Доставка уже отмечена выполненной" });
     return;
@@ -163,6 +180,9 @@ router.post("/my/deliveries/:id/done", async (req, res): Promise<void> => {
       eq(deliveriesTable.id, params.data.id),
       eq(deliveriesTable.driverUserId, driverUserId),
       isNull(deliveriesTable.archivedAt),
+      isNull(deliveriesTable.actualDate),
+      isNull(deliveriesTable.deletionPendingAt),
+      isNull(deliveriesTable.actApprovedAt),
     ))
     .returning();
   if (!updated) {
@@ -190,6 +210,7 @@ router.post("/my/deliveries/:id/done", async (req, res): Promise<void> => {
       null,
       {
         ...(enrichment.get(updated.id) ?? {}),
+        tradeNetworkName: site?.customer ?? null,
         clientId: site?.clientId ?? null,
         clientName: site?.client ?? null,
       },
@@ -272,6 +293,7 @@ router.patch("/my/deliveries/:id/comment", async (req, res): Promise<void> => {
       null,
       {
         ...(enrichment.get(updated.id) ?? {}),
+        tradeNetworkName: site?.customer ?? null,
         clientId: site?.clientId ?? null,
         clientName: site?.client ?? null,
       },
@@ -301,6 +323,14 @@ router.get("/my/sites-summary", async (req, res): Promise<void> => {
     inArray(deliveriesTable.siteId, siteIds),
     isNull(deliveriesTable.archivedAt),
   ];
+  if (req.appUser && isDriverUser(req.appUser)) {
+    conditions.push(
+      or(
+        isNull(deliveriesTable.additionalOrderStatus),
+        eq(deliveriesTable.additionalOrderStatus, "confirmed"),
+      )!,
+    );
+  }
   if (query.data.from) {
     conditions.push(gte(deliveriesTable.plannedDate, query.data.from));
   }

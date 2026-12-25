@@ -1,4 +1,4 @@
-import { isDriverUser } from "./user-roles.ts";
+import { isDriverUser, isLogisticianRole } from "./user-roles.ts";
 
 type DeliveryActor = {
   id: string;
@@ -16,6 +16,78 @@ export const DELIVERY_ACT_MIME_TYPES = new Set([
   "image/heif",
 ]);
 
+const DELIVERY_ACT_MIME_TYPE_EXTENSIONS: Record<string, string> = {
+  "application/pdf": ".pdf",
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+  "image/heic": ".heic",
+  "image/heif": ".heif",
+};
+
+const DELIVERY_ACT_EXTENSIONS = new Set([
+  ".jpg",
+  ".jpeg",
+  ".png",
+  ".pdf",
+  ".heic",
+  ".heif",
+  ".webp",
+]);
+
+export function deliveryActExtensionFromMimeType(
+  mimeType: string | null | undefined,
+): string | null {
+  if (!mimeType) return null;
+  const normalized = mimeType.split(";", 1)[0]?.trim().toLocaleLowerCase("en-US");
+  return normalized ? DELIVERY_ACT_MIME_TYPE_EXTENSIONS[normalized] ?? null : null;
+}
+
+export function deliveryActExtensionFromBytes(
+  bytes: Uint8Array | Buffer,
+): string | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return ".jpg";
+  }
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return ".png";
+  }
+  if (
+    bytes.length >= 5 &&
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46 &&
+    bytes[4] === 0x2d
+  ) {
+    return ".pdf";
+  }
+  return null;
+}
+
+export function deliveryActHasKnownExtension(fileName: string): boolean {
+  const match = /\.([a-z0-9]{1,10})$/i.exec(fileName);
+  return !!match && DELIVERY_ACT_EXTENSIONS.has(`.${match[1]!.toLocaleLowerCase("en-US")}`);
+}
+
+export function ensureDeliveryActFileNameExtension(
+  fileName: string,
+  mimeType: string | null | undefined,
+  bytes?: Uint8Array | Buffer,
+): string {
+  if (deliveryActHasKnownExtension(fileName)) return fileName;
+  const extension =
+    deliveryActExtensionFromMimeType(mimeType) ??
+    (bytes ? deliveryActExtensionFromBytes(bytes) : null);
+  return extension ? `${fileName}${extension}` : fileName;
+}
+
 export function isDateInPlannedMonth(
   plannedDate: string | null,
   actualDate: string,
@@ -28,17 +100,14 @@ export function isDateInPlannedMonth(
 export function canEditDeliveries(user?: DeliveryActor | null): boolean {
   return (
     user?.role === "admin" ||
-    (user?.role === "logistician" &&
+    (!!user &&
+      isLogisticianRole(user.role) &&
       user.editableSections.includes("deliveries"))
   );
 }
 
 export function canApproveDeliveryActs(user?: DeliveryActor | null): boolean {
-  return (
-    canEditDeliveries(user) ||
-    (user?.role === "manager" &&
-      user.editableSections.includes("deliveries"))
-  );
+  return canEditDeliveries(user);
 }
 
 export function canUploadDeliveryActs(

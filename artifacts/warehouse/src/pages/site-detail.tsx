@@ -24,7 +24,6 @@ import { CloseSiteDialog } from "@/components/close-site-dialog";
 import {
   useReopenSite,
   useListTradeNames,
-  useListDeliveryTypes,
   useListDrivers,
   useListOrderClientLookup,
 } from "@workspace/api-client-react";
@@ -36,6 +35,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+import { SiteServiceModeSelect, siteServiceMode, type ServiceMode } from "@/components/site-service-mode";
+
 type FormState = {
   name: string;
   address: string;
@@ -45,10 +46,11 @@ type FormState = {
   clientId: string;
   manager: string;
   managerContact: string;
+  storeCode: string;
   director: string;
   project: string;
   driverUserId: string;
-  deliveryType: string;
+  serviceMode: ServiceMode;
   features: string;
 };
 
@@ -60,7 +62,6 @@ export default function SiteDetail() {
   const { canEdit, isAdmin } = usePermissions();
   const canEditSites = canEdit("sites");
   const { data: tradeNames } = useListTradeNames();
-  const { data: deliveryTypes } = useListDeliveryTypes();
   const { data: drivers = [] } = useListDrivers();
   const { data: clients = [] } = useListOrderClientLookup();
   const {
@@ -85,10 +86,11 @@ export default function SiteDetail() {
         clientId: site.clientId ?? "",
         manager: site.manager,
         managerContact: site.managerContact,
+        storeCode: site.storeCode ?? "",
         director: site.director,
         project: site.project,
         driverUserId: site.driverUserId ?? "",
-        deliveryType: site.deliveryType,
+        serviceMode: siteServiceMode(site),
         features: site.features,
       });
     }
@@ -151,9 +153,12 @@ export default function SiteDetail() {
       director: form.director,
       project: form.project,
       driverUserId: form.driverUserId || null,
-      deliveryType: form.deliveryType,
+      serviceMode: form.serviceMode,
     };
-    updateSite.mutate({ id: params.id, data: { ...values, features: form.features } });
+    const storeCode = form.storeCode.trim() || null;
+    const storeCodeChange =
+      storeCode !== (site.storeCode ?? null) ? { storeCode } : {};
+    updateSite.mutate({ id: params.id, data: { ...values, ...storeCodeChange, features: form.features } });
   }
 
   if (isLoading || !site || !form) {
@@ -420,34 +425,20 @@ export default function SiteDetail() {
                 />
               </div>
               <div className="space-y-2">
-                <Label>Тип поставки</Label>
-                <Select
-                  value={form.deliveryType || "__none__"}
-                  onValueChange={(v) =>
-                    setForm({ ...form, deliveryType: v === "__none__" ? "" : v })
-                  }
+                <Label>Формат обслуживания</Label>
+                <SiteServiceModeSelect value={form.serviceMode} onChange={serviceMode => setForm({ ...form, serviceMode })} disabled={!canEditSites} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="storeCode">Код магазина</Label>
+                <Input
+                  id="storeCode"
                   disabled={!canEditSites}
-                >
-                  <SelectTrigger data-testid="select-site-delivery-type">
-                    <SelectValue placeholder="Выберите из справочника" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">Не указан</SelectItem>
-                    {form.deliveryType &&
-                      !(deliveryTypes ?? []).some(
-                        (t) => t.name === form.deliveryType,
-                      ) && (
-                        <SelectItem value={form.deliveryType}>
-                          {form.deliveryType} (нет в справочнике)
-                        </SelectItem>
-                      )}
-                    {(deliveryTypes ?? []).map((t) => (
-                      <SelectItem key={t.id} value={t.name}>
-                        {t.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  value={form.storeCode}
+                  maxLength={64}
+                  placeholder="Например, 1234"
+                  onChange={(e) => setForm({ ...form, storeCode: e.target.value })}
+                  data-testid="input-site-store-code"
+                />
               </div>
             </div>
             <div className="space-y-2">

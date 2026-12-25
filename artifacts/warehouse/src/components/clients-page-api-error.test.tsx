@@ -122,6 +122,62 @@ describe("Clients API error integration", () => {
     );
   });
 
+  it("сохраняет JSON 409 при переименовании через generated update mutation и показывает текст под названием без toast", async () => {
+    const serverMessage = "Клиент «Юг» уже существует";
+    const existingClient = {
+      id: "3f9a1c2e-5b7d-4e8f-9a0b-1c2d3e4f5a6b",
+      name: "Север",
+      contact: "Иван",
+      siteCount: 2,
+      createdAt: "2026-01-15T09:00:00.000Z",
+    };
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        if (method !== "GET") {
+          return jsonResponse(
+            { error: serverMessage },
+            { status: 409, statusText: "Conflict" },
+          );
+        }
+        return jsonResponse([existingClient]);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderClients();
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", {
+        name: `Редактировать клиента ${existingClient.name}`,
+      }),
+    );
+    const input = screen.getByLabelText("Название");
+    expect((input as HTMLInputElement).value).toBe(existingClient.name);
+    await user.clear(input);
+    await user.type(input, "Юг");
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toBe(serverMessage);
+    expect(screen.getByLabelText("Название").getAttribute("aria-describedby")).toBe(
+      error.id,
+    );
+    expect(mocks.toast).not.toHaveBeenCalled();
+
+    const writeCalls = fetchMock.mock.calls.filter(
+      ([, init]) => (init?.method ?? "GET") !== "GET",
+    );
+    expect(writeCalls).toHaveLength(1);
+    const [url, init] = writeCalls[0];
+    expect(url).toBe(`/api/clients/${existingClient.id}`);
+    expect(init?.method).toBe("PATCH");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      name: "Юг",
+      contact: existingClient.contact,
+    });
+  });
+
   it("передаёт обычную JSON 500 в общий toast", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       if ((init?.method ?? "GET") === "POST") {

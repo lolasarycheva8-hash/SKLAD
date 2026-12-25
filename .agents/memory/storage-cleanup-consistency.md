@@ -68,3 +68,21 @@ Keep the cleanup `deleted` counter as the total of orphan deletion and tombstone
 **Why:** Existing operators and consumers rely on `deleted` as the run total. Reinterpreting it as orphan-only would silently undercount and break historical comparisons.
 
 **How to apply:** Increment `deleted` for every successful finalization, add subtype counters for resumed photo/delivery tombstones, and default new persisted counters to zero for existing status rows.
+
+Never physically delete an upload merely because it is absent from the current environment's database. Orphan reconciliation must remain report-only until ownership across all databases sharing the storage prefix is proven.
+
+**Why:** Separate development and production databases can share the same storage namespace. A production act can therefore look orphaned in development; deleted copies expire and may become unrecoverable. Retaining abandoned uploads is preferable to losing delivery documents.
+
+**How to apply:** Preserve orphan candidates, including in CLI runs. Explicit authorized deletion/tombstone recovery is a separate operation. Before restoring missing acts, stop unsafe reconciliation in development and use exact registered paths, retained generations, and no-overwrite preconditions. Never treat a database backup as a backup of file bytes.
+
+A successful storage-first cleanup scan does not prove that registered acts still exist.
+
+**Why:** Listing extant objects excludes already-deleted files, so a scan can report zero failures and zero orphans while database references point to missing acts. Historical orphan-deletion hazards also do not establish who deleted a later file.
+
+**How to apply:** Audit availability starting from production database references, compare exact paths with live and retained deleted objects, and distinguish verified deletion timestamps from an unproven deleting actor. Check retained-copy expiry before spending time on root-cause attribution.
+
+The background scheduler must honor the coordinator's retry deadline, not just its normal reconciliation interval.
+
+**Why:** Swallowing a failure to keep uploads available can make the scheduler treat it as success and wait six hours, even though the coordinator allows a retry in one minute. Retry eligibility alone does not schedule execution.
+
+**How to apply:** Share the next-due deadline with the timer, bound repeated retries with backoff, and test recovery without any upload requests. Autoscale sleep still prevents a wall-clock guarantee.

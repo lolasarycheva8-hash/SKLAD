@@ -1,3 +1,4 @@
+import { extractApiError } from "@workspace/api-client-react";
 import { useState, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -98,7 +99,7 @@ export function LegacyDriverMappingDialog({
       onError: (err: any) => {
         toast({
           title: "Ошибка при сохранении",
-          description: err?.data?.error ?? err?.response?.data?.error ?? err.message,
+          description: extractApiError(err)?.message ?? err.message,
           variant: "destructive",
         });
         setConfirmOpen(false);
@@ -116,7 +117,7 @@ export function LegacyDriverMappingDialog({
         toast({
           title: "Не удалось сохранить отметку",
           description:
-            err?.data?.error ?? err?.response?.data?.error ?? err.message,
+            extractApiError(err)?.message ?? err.message,
           variant: "destructive",
         });
       },

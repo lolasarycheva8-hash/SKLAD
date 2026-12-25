@@ -33,6 +33,8 @@ const archivedDelivery: Delivery = {
   rescheduledFromDate: null,
   rescheduledBy: null,
   rescheduledAt: null,
+  additionalOrderStatus: null,
+  confirmReason: null,
   photosCount: 1,
   createdAt: "2024-05-01T00:00:00.000Z",
   archivedAt: "2024-05-20T12:00:00.000Z",

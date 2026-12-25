@@ -1,3 +1,4 @@
+import { extractApiError } from "@workspace/api-client-react";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -54,7 +55,8 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { queueSessionSwitch } from "@/lib/session-switch";
-import { usePermissions } from "@/hooks/use-permissions";
+import { BotKeysPanel } from "@/components/bot-keys-panel";
+import { isLogisticianRole, usePermissions } from "@/hooks/use-permissions";
 
 const ROLE_LABELS: Record<UserRole, string> = {
   admin: "Администратор",
@@ -153,7 +155,7 @@ function UserRow({
         toast({
           title: "Ошибка",
           description:
-            error?.data?.error ?? error?.response?.data?.error ?? error.message,
+            extractApiError(error)?.message ?? error.message,
           variant: "destructive",
         });
       },
@@ -185,7 +187,7 @@ function UserRow({
       data: {
         role: nextRole,
         editableSections:
-          nextRole === "logistician" || nextRole === "manager"
+          isLogisticianRole(nextRole)
             ? nextSections
             : [],
       },
@@ -226,7 +228,7 @@ function UserRow({
           phone: phoneInput.trim() || null,
           role,
           editableSections:
-            role === "logistician" || role === "manager"
+            isLogisticianRole(role)
               ? editableSections
               : [],
         },
@@ -288,7 +290,7 @@ function UserRow({
         )}
       </TableCell>
       <TableCell className="py-2">
-        {role === "logistician" || role === "manager" ? (
+        {isLogisticianRole(role) ? (
           <div className="flex flex-wrap gap-x-4 gap-y-1.5 max-w-md">
             {SECTIONS.map((section) => (
               <label
@@ -485,7 +487,7 @@ export default function Users() {
         toast({
           title: "Ошибка",
           description:
-            error?.data?.error ?? error?.response?.data?.error ?? error.message,
+            extractApiError(error)?.message ?? error.message,
           variant: "destructive",
         });
       },
@@ -502,7 +504,7 @@ export default function Users() {
         name: inviteName.trim() || null,
         role: inviteRole,
         editableSections:
-          inviteRole === "logistician" || inviteRole === "manager"
+          isLogisticianRole(inviteRole)
             ? inviteSections
             : [],
       },
@@ -523,7 +525,7 @@ export default function Users() {
       onError: (error: any) => {
         toast({
           title: "Ошибка",
-          description: error?.response?.data?.error ?? error.message,
+          description: extractApiError(error)?.message ?? error.message,
           variant: "destructive",
         });
       },
@@ -599,6 +601,8 @@ export default function Users() {
           </TableBody>
         </Table>
       </div>
+
+      {currentUser?.role === "admin" && <BotKeysPanel users={sortedUsers} />}
 
       <div className="border border-destructive/40 rounded-md p-4 space-y-2">
         <p className="font-medium text-sm text-destructive">Опасная зона</p>
@@ -755,7 +759,7 @@ export default function Users() {
                 </SelectContent>
               </Select>
             </div>
-            {(inviteRole === "logistician" || inviteRole === "manager") && (
+            {isLogisticianRole(inviteRole) && (
               <div className="space-y-2">
                 <Label>Доступные разделы</Label>
                 <div className="grid grid-cols-2 gap-2">

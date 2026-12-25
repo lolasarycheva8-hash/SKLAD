@@ -10,6 +10,7 @@ import {
    getListDeliveryTypeLookupQueryKey
 } from "@workspace/api-client-react";
 import { getMonthDateBounds } from "@/lib/delivery-workspace";
+import { formatMoscowDate } from "@/lib/moscow-date";
 
 import { 
   Form, FormControl, FormField, FormItem, FormLabel, FormMessage 
@@ -22,12 +23,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { RefreshCw } from "lucide-react";
 
 function todayLocalISO(): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Moscow",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+  return formatMoscowDate();
 }
 
 function daysBetween(from: string, to: string): number {
@@ -81,7 +77,7 @@ export function DeliveryCreateForm({
     .object({
       siteId: z.string().min(1, "Выберите объект"),
       driverUserId: z.string().refine((val) => val !== "none", "Назначьте водителя"),
-      deliveryType: z.string().optional(),
+      deliveryType: z.string().min(1, "Выберите тип поставки"),
       plannedDate: z.string().optional(),
       actualDate: z.string().optional(),
       correctedPlannedDate: z.string().optional(),
@@ -108,7 +104,7 @@ export function DeliveryCreateForm({
     defaultValues: {
       siteId: defaultSite?.id || "",
       driverUserId: defaultSite?.driverUserId || "none",
-      deliveryType: defaultSite?.deliveryType || "none",
+      deliveryType: "",
       plannedDate: "",
       actualDate: "",
       correctedPlannedDate: "",
@@ -123,7 +119,7 @@ export function DeliveryCreateForm({
     const newSite = sites.find((s) => s.id === newSiteId);
     if (newSite) {
       form.setValue("driverUserId", newSite.driverUserId || "none");
-      form.setValue("deliveryType", newSite.deliveryType || "none");
+      form.setValue("deliveryType", "");
     }
   };
 
@@ -133,15 +129,13 @@ export function DeliveryCreateForm({
 
   const handleSubmit = form.handleSubmit((values) => {
     if (!site || isPending) return;
-    const dt = values.deliveryType === "none" ? "" : values.deliveryType || "";
-    const finalDeliveryType = !dt || dt === (site.deliveryType || "") ? null : dt;
 
     onSubmit({
       siteId: values.siteId,
       driverUserId: values.driverUserId,
       plannedDate: values.plannedDate || null,
       scheduleMonth: month,
-      deliveryType: finalDeliveryType,
+      deliveryType: values.deliveryType,
       actualDate: values.actualDate || null,
       correctedPlannedDate: values.correctedPlannedDate || null,
     });
@@ -275,7 +269,6 @@ export function DeliveryCreateForm({
                       </SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      <SelectItem value="none">Как в объекте{site?.deliveryType ? `: ${site.deliveryType}` : " (не задан)"}</SelectItem>
                       {dtOptions.map((opt) => (
                         <SelectItem key={opt} value={opt}>
                           {opt}

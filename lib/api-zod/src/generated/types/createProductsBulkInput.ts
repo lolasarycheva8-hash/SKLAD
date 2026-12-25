@@ -8,5 +8,6 @@
 import type { CreateProductInput } from "./createProductInput";
 
 export interface CreateProductsBulkInput {
+  /** @minItems 1 */
   items: CreateProductInput[];
 }

@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import type { Section } from "@workspace/db";
-import { isDriverUser } from "../lib/user-roles.ts";
+import { isDriverUser, isLogisticianRole } from "../lib/user-roles.ts";
 
 export function requirePermission(section: Section) {
   return (req: Request, res: Response, next: NextFunction): void => {
@@ -16,8 +16,10 @@ export function requirePermission(section: Section) {
     }
 
     if (
-      appUser.role === "logistician" &&
-      appUser.editableSections.includes(section)
+      isLogisticianRole(appUser.role) &&
+      (section === "products" ||
+        section === "orders" ||
+        appUser.editableSections.includes(section))
     ) {
       next();
       return;
@@ -36,8 +38,13 @@ export function requireAnySectionAccess(sections: readonly Section[]) {
     }
     if (
       appUser.role === "admin" ||
-      ((appUser.role === "logistician" || appUser.role === "manager") &&
-        sections.some((section) => appUser.editableSections.includes(section)))
+      (isLogisticianRole(appUser.role) &&
+        sections.some(
+          (section) =>
+            section === "products" ||
+            section === "orders" ||
+            appUser.editableSections.includes(section),
+        ))
     ) {
       next();
       return;
@@ -51,10 +58,9 @@ export function requireSectionAccess(section: Section) {
 }
 
 /**
- * Product cards are needed by the additional-order form for delivery editors,
- * but the existing order lookup must remain available to users who can access
- * the standalone orders section. Drivers and read-only users must not receive
- * the catalogue through this endpoint.
+ * Product cards are needed by the additional-order form. Logistician order
+ * access is a role default for both logistics roles. Drivers (including legacy
+ * driver flags) must not receive the catalogue through this endpoint.
  */
 export function requireOrderProductLookup(
   req: Request,
@@ -66,10 +72,7 @@ export function requireOrderProductLookup(
     user &&
     !isDriverUser(user) &&
     (user.role === "admin" ||
-      (user.role === "logistician" &&
-        (user.editableSections.includes("orders") ||
-          user.editableSections.includes("deliveries"))) ||
-      (user.role === "manager" && user.editableSections.includes("orders")))
+      isLogisticianRole(user.role))
   ) {
     next();
     return;
@@ -85,7 +88,8 @@ export function requireDeliveryActApproval(
   const user = req.appUser;
   if (
     user?.role === "admin" ||
-    ((user?.role === "logistician" || user?.role === "manager") &&
+    (!!user &&
+      isLogisticianRole(user.role) &&
       user.editableSections.includes("deliveries"))
   ) {
     next();

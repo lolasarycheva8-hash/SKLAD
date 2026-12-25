@@ -1,3 +1,5 @@
+import { clientNamePolicyError } from "../../../../lib/db/src/client-name-policy.ts";
+
 type ClientLookup = {
   id: string;
   name: string;
@@ -22,6 +24,8 @@ export function resolveImportClient(
   clients: ClientLookup[],
   importedName: string,
 ): ClientLookup {
+  const policyError = clientNamePolicyError(importedName);
+  if (policyError) throw new Error(policyError);
   const normalizedName = canonicalizeClientName(importedName);
   const matches = clients.filter(
     (client) => canonicalizeClientName(client.name) === normalizedName,

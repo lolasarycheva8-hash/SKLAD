@@ -1,3 +1,4 @@
+import { extractApiError } from "@workspace/api-client-react";
 import { useEffect, useState } from "react";
 import { useParams, Link } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
@@ -127,7 +128,7 @@ export default function ShipmentDetail() {
       onError: (error: any) => {
         toast({
           title: "Ошибка",
-          description: error?.response?.data?.error ?? error.message,
+          description: extractApiError(error)?.message ?? error.message,
           variant: "destructive",
         });
       },
@@ -144,7 +145,7 @@ export default function ShipmentDetail() {
       onError: (error: any) => {
         toast({
           title: "Ошибка",
-          description: error?.response?.data?.error ?? error.message,
+          description: extractApiError(error)?.message ?? error.message,
           variant: "destructive",
         });
       },
@@ -163,7 +164,7 @@ export default function ShipmentDetail() {
       onError: (error: any) => {
         toast({
           title: "Ошибка",
-          description: error?.response?.data?.error ?? error.message,
+          description: extractApiError(error)?.message ?? error.message,
           variant: "destructive",
         });
       },

@@ -31,6 +31,7 @@ export type BulkSiteImportSlowWarningFields = {
 };
 
 export const BULK_SITE_IMPORT_REPEATED_SLOW_SIGNAL_FIELD_NAMES = [
+  "signalId",
   "phase",
   "occurrenceCount",
   "windowMs",
@@ -40,6 +41,8 @@ export const BULK_SITE_IMPORT_REPEATED_SLOW_SIGNAL_FIELD_NAMES = [
 ] as const;
 
 export type BulkSiteImportRepeatedSlowSignalFields = {
+  // Stable per signal; repeated after a crash-time redelivery for deduplication.
+  signalId: string;
   phase: BulkSiteImportPhase;
   occurrenceCount: number;
   windowMs: number;

@@ -24,6 +24,10 @@ args = "roles-smoke"
 task = "workflow.run"
 args = "release-structure"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "api-client-tests"
+
 [[workflows.workflow]]
 name = "roles-smoke"
 author = "agent"
@@ -46,6 +50,17 @@ args = "pnpm run test:release:structure"
 [workflows.workflow.metadata]
 isValidation = true
 
+[[workflows.workflow]]
+name = "api-client-tests"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "pnpm run test:libs"
+
+[workflows.workflow.metadata]
+isValidation = true
+
 [agent]
 stack = "PNPM_WORKSPACE"
 expertMode = true
@@ -60,3 +75,7 @@ channel = "stable-25_05"
 [userenv]
 
 [userenv.development]
+
+[userenv.production]
+BACKUP_SOURCE_ENVIRONMENT = "production"
+BACKUP_SOURCE_ID = "warehouse-3b4-ffskevbkaeymfrj2e"

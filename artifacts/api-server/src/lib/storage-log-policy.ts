@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { createStorageLogHelperResolver } from "./storage-log-helpers.ts";
 import { createStorageLogImportResolver } from "./storage-log-imports.ts";
 import {
   collectStorageLogAssignments,
@@ -92,33 +93,7 @@ export function findUnsafeStorageLoggerFields(
   );
   const violations: StorageLogPolicyViolation[] = [];
   const initializersByName = new Map<string, ts.Expression[]>();
-  const helperReturnsByName = new Map<string, ts.Expression[]>();
-
-  function addHelperReturn(name: string, expression: ts.Expression): void {
-    const returns = helperReturnsByName.get(name) ?? [];
-    returns.push(expression);
-    helperReturnsByName.set(name, returns);
-  }
-
-  function collectFunctionReturns(
-    name: string,
-    body: ts.ConciseBody,
-  ): void {
-    if (!ts.isBlock(body)) {
-      addHelperReturn(name, body);
-      return;
-    }
-
-    function collectReturn(node: ts.Node): void {
-      if (node !== body && ts.isFunctionLike(node)) return;
-      if (ts.isReturnStatement(node) && node.expression) {
-        addHelperReturn(name, node.expression);
-        return;
-      }
-      ts.forEachChild(node, collectReturn);
-    }
-    collectReturn(body);
-  }
+  const localHelpers = createStorageLogHelperResolver(sourceFile);
 
   function collectInitializers(node: ts.Node): void {
     if (ts.isPropertyDeclaration(node) && node.initializer) {
@@ -152,27 +127,14 @@ export function findUnsafeStorageLoggerFields(
     ) {
       collectStorageLogAssignments(node.left, node.right, initializersByName);
     }
-    if (ts.isFunctionDeclaration(node) && node.name && node.body) {
-      collectFunctionReturns(node.name.text, node.body);
-    }
-    if (
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      node.initializer
-    ) {
-      if (
-        ts.isArrowFunction(node.initializer) ||
-        ts.isFunctionExpression(node.initializer)
-      ) {
-        collectFunctionReturns(node.name.text, node.initializer.body);
-      }
-    }
     ts.forEachChild(node, collectInitializers);
   }
   collectInitializers(sourceFile);
   const importedHelpers = createStorageLogImportResolver(
     sourceFile,
     initializersByName,
+    localHelpers.getSymbol,
+    localHelpers.isReassigned,
   );
 
   function isSafeStorageCall(
@@ -181,6 +143,8 @@ export function findUnsafeStorageLoggerFields(
   ): boolean {
     const unwrapped = unwrapExpression(expression);
     if (!ts.isCallExpression(unwrapped)) return false;
+    const callee = unwrapExpression(unwrapped.expression);
+    if (localHelpers.resolve(callee)) return false;
     const imported = importedHelpers.resolve(unwrapped.expression);
     if (imported) {
       return importedHelpers.isTrusted(imported) &&
@@ -188,10 +152,9 @@ export function findUnsafeStorageLoggerFields(
     }
     // Legacy implicit globals in single-file fixtures may use reviewed names.
     // A real local binding or arbitrary member must instead prove its origin.
-    const callee = unwrapExpression(unwrapped.expression);
     return ts.isIdentifier(callee) &&
       !initializersByName.has(callee.text) &&
-      !helperReturnsByName.has(callee.text) &&
+      !localHelpers.hasBinding(callee) &&
       allowedNames.has(callee.text);
   }
 
@@ -217,11 +180,28 @@ export function findUnsafeStorageLoggerFields(
   function inspectStructuredValue(
     expression: ts.Expression,
     inspectedIdentifiers = new Set<string>(),
-    inspectedHelpers = new Set<string>(),
+    inspectedHelpers = new Set<ts.Node>(),
     requireKnownBuilder = true,
   ): void {
     const unwrapped = unwrapExpression(expression);
     if (isSafeStorageFieldsExpression(unwrapped)) return;
+
+    if (ts.isCallExpression(unwrapped)) {
+      const helper = localHelpers.resolve(unwrapExpression(unwrapped.expression));
+      if (helper && !inspectedHelpers.has(helper.declaration)) {
+        const nextInspectedHelpers = new Set(inspectedHelpers);
+        nextInspectedHelpers.add(helper.declaration);
+        for (const returnedExpression of helper.returns) {
+          inspectStructuredValue(
+            returnedExpression,
+            inspectedIdentifiers,
+            nextInspectedHelpers,
+            requireKnownBuilder,
+          );
+        }
+        return;
+      }
+    }
 
     if (
       ts.isPropertyAccessExpression(unwrapped) ||
@@ -303,28 +283,6 @@ export function findUnsafeStorageLoggerFields(
         }
       }
       return;
-    }
-
-    if (
-      ts.isCallExpression(unwrapped) &&
-      ts.isIdentifier(unwrapped.expression) &&
-      !inspectedHelpers.has(unwrapped.expression.text)
-    ) {
-      const helperName = unwrapped.expression.text;
-      const helperReturns = helperReturnsByName.get(helperName);
-      if (helperReturns) {
-        const nextInspectedHelpers = new Set(inspectedHelpers);
-        nextInspectedHelpers.add(helperName);
-        for (const returnedExpression of helperReturns) {
-          inspectStructuredValue(
-            returnedExpression,
-            inspectedIdentifiers,
-            nextInspectedHelpers,
-            requireKnownBuilder,
-          );
-        }
-        return;
-      }
     }
 
     // At the structured-fields boundary, an opaque call is never evidence of

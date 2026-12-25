@@ -1,0 +1,1138 @@
+import {
+  and,
+  count,
+  eq,
+  gte,
+  ilike,
+  inArray,
+  isNull,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm";
+import type { PgTransaction } from "drizzle-orm/pg-core";
+import {
+  appUsersTable,
+  clientsTable,
+  db,
+  deliveriesTable,
+  deliveryPhotosTable,
+  invoicePayersTable,
+  invoiceRequestDeliveriesTable,
+  invoiceRequestLinesTable,
+  invoiceRequestsTable,
+  invoiceSettingsTable,
+  orderItemsTable,
+  ordersTable,
+  productsTable,
+  sitesTable,
+  normalizeClientNameWhitespace,
+} from "@workspace/db";
+import {
+  amountToCents,
+  centsToMoney,
+  countDeliveryPoints,
+  inclusiveVatCents,
+  isAdditionalOrderType,
+  isNoGoodsServiceType,
+  moneyToCents,
+} from "./invoice-math.ts";
+
+type DbOrTx = typeof db | PgTransaction<any, any, any>;
+type ActMode = "with_act" | "approved" | "all";
+
+export function invoiceDateOnly(value: Date | string): string {
+  if (typeof value === "string") return value;
+  const year = value.getUTCFullYear();
+  const month = String(value.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(value.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export class InvoiceServiceError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+const SEEDED_PAYER_NAMES = [
+  "АЛЬТ ООО",
+  "МИКА ООО",
+  "БАСТИОН ООО",
+  "ПРИМЕКС ООО",
+  "ВИЗИТ ООО",
+  "КЛИНИНГ МСК ООО",
+  "ШАНС ООО",
+  "АЛЬФА КЛИНИНГ ООО",
+] as const;
+const PRODUCT_CARD_PRICE_EFFECTIVE_FROM = "2026-12-01";
+
+function normalizeLegalName(value: string): string {
+  return normalizeClientNameWhitespace(value)
+    .toLocaleUpperCase("ru")
+    .replace(/^(?:ООО|АО|ПАО|ИП)\s*/u, "")
+    .replace(/\s*(?:ООО|АО|ПАО|ИП)$/u, "")
+    .replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+export async function ensureInvoiceSetup(): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(invoiceSettingsTable)
+      .values({ id: "default" })
+      .onConflictDoNothing();
+    const [settings] = await tx
+      .select()
+      .from(invoiceSettingsTable)
+      .where(eq(invoiceSettingsTable.id, "default"))
+      .for("update");
+    if (!settings || settings.payerDefaultsSeededAt) return;
+
+    await tx
+      .insert(invoicePayersTable)
+      .values(SEEDED_PAYER_NAMES.map((legalName) => ({ legalName })))
+      .onConflictDoNothing();
+    const payers = await tx.select().from(invoicePayersTable);
+    const payerByName = new Map(
+      payers.map((payer) => [normalizeLegalName(payer.legalName), payer.id]),
+    );
+    const clients = await tx
+      .select({ id: clientsTable.id, name: clientsTable.name })
+      .from(clientsTable)
+      .where(isNull(clientsTable.defaultPayerId));
+
+    for (const client of clients) {
+      const payerId = payerByName.get(normalizeLegalName(client.name));
+      if (!payerId) continue;
+      await tx
+        .update(clientsTable)
+        .set({ defaultPayerId: payerId })
+        .where(
+          and(
+            eq(clientsTable.id, client.id),
+            isNull(clientsTable.defaultPayerId),
+          ),
+        );
+    }
+
+    await tx
+      .update(invoiceSettingsTable)
+      .set({ payerDefaultsSeededAt: new Date() })
+      .where(eq(invoiceSettingsTable.id, "default"));
+  });
+}
+
+export async function readInvoiceSettings(
+  database: DbOrTx = db,
+): Promise<{
+  accountingSince: string;
+  vatRate: number;
+  pricesIncludeVat: boolean;
+  deliveryPricePerPoint: number;
+}> {
+  const [row] = await database
+    .select()
+    .from(invoiceSettingsTable)
+    .where(eq(invoiceSettingsTable.id, "default"));
+  if (!row) throw new Error("Настройки счетов не инициализированы");
+  return {
+    accountingSince: row.accountingSince,
+    vatRate: Number(row.vatRate),
+    pricesIncludeVat: row.pricesIncludeVat,
+    deliveryPricePerPoint: Number(row.deliveryPricePerPoint),
+  };
+}
+
+export async function listInvoicePayers() {
+  return db
+    .select({
+      id: invoicePayersTable.id,
+      legalName: invoicePayersTable.legalName,
+      inn: invoicePayersTable.inn,
+    })
+    .from(invoicePayersTable)
+    .orderBy(invoicePayersTable.legalName);
+}
+
+export async function updateInvoicePayer(
+  id: string,
+  patch: { legalName?: string; inn?: string | null },
+) {
+  const values: { legalName?: string; inn?: string | null } = {};
+  if (patch.legalName !== undefined) {
+    values.legalName = normalizeClientNameWhitespace(patch.legalName);
+    if (!values.legalName) {
+      throw new InvoiceServiceError("Укажите название плательщика", 400);
+    }
+  }
+  if (patch.inn !== undefined) values.inn = patch.inn?.trim() || null;
+
+  const [payer] = await db
+    .update(invoicePayersTable)
+    .set(values)
+    .where(eq(invoicePayersTable.id, id))
+    .returning({
+      id: invoicePayersTable.id,
+      legalName: invoicePayersTable.legalName,
+      inn: invoicePayersTable.inn,
+    });
+  if (!payer) throw new InvoiceServiceError("Плательщик не найден", 404);
+  return payer;
+}
+
+export async function updateInvoiceSettings(patch: {
+  accountingSince?: string;
+  deliveryPricePerPoint?: number;
+}) {
+  const values: {
+    accountingSince?: string;
+    deliveryPricePerPoint?: string;
+  } = {};
+  if (patch.accountingSince !== undefined) {
+    values.accountingSince = patch.accountingSince;
+  }
+  if (patch.deliveryPricePerPoint !== undefined) {
+    values.deliveryPricePerPoint = patch.deliveryPricePerPoint.toFixed(2);
+  }
+  const [row] = await db
+    .update(invoiceSettingsTable)
+    .set(values)
+    .where(eq(invoiceSettingsTable.id, "default"))
+    .returning();
+  if (!row) throw new Error("Настройки счетов не найдены");
+  return {
+    accountingSince: row.accountingSince,
+    vatRate: Number(row.vatRate),
+    pricesIncludeVat: row.pricesIncludeVat,
+    deliveryPricePerPoint: Number(row.deliveryPricePerPoint),
+  };
+}
+
+export async function listPayerAssignments(filters: {
+  clientId?: string;
+  branch?: string;
+  search?: string;
+}) {
+  const [clients, payerRows] = await Promise.all([
+    db
+      .select({
+        id: clientsTable.id,
+        name: clientsTable.name,
+        defaultPayerId: clientsTable.defaultPayerId,
+      })
+      .from(clientsTable)
+      .orderBy(sql`lower(${clientsTable.name})`),
+    db.select().from(invoicePayersTable),
+  ]);
+  const payerNames = new Map(payerRows.map((row) => [row.id, row.legalName]));
+  const sites = await db
+    .select({
+      id: sitesTable.id,
+      name: sitesTable.name,
+      address: sitesTable.address,
+      branch: sitesTable.branch,
+      clientId: clientsTable.id,
+      clientName: clientsTable.name,
+      clientPayerId: clientsTable.defaultPayerId,
+      payerId: sitesTable.payerId,
+    })
+    .from(sitesTable)
+    .innerJoin(clientsTable, eq(sitesTable.clientId, clientsTable.id))
+    .where(
+      and(
+        filters.clientId ? eq(sitesTable.clientId, filters.clientId) : undefined,
+        filters.branch ? eq(sitesTable.branch, filters.branch) : undefined,
+        filters.search
+          ? or(
+              ilike(sitesTable.name, `%${filters.search}%`),
+              ilike(sitesTable.address, `%${filters.search}%`),
+            )
+          : undefined,
+      ),
+    )
+    .orderBy(sql`lower(${sitesTable.name})`)
+    .limit(10000);
+
+  return {
+    clients: clients.map((client) => ({
+      id: client.id,
+      name: client.name,
+      defaultPayerId: client.defaultPayerId,
+      defaultPayerName: client.defaultPayerId
+        ? payerNames.get(client.defaultPayerId) ?? null
+        : null,
+    })),
+    sites: sites.map((site) => {
+      const effectivePayerId = site.payerId ?? site.clientPayerId;
+      return {
+        id: site.id,
+        name: site.name,
+        address: site.address,
+        branch: site.branch,
+        clientId: site.clientId,
+        clientName: site.clientName,
+        payerId: site.payerId,
+        payerName: site.payerId ? payerNames.get(site.payerId) ?? null : null,
+        effectivePayerId,
+        effectivePayerName: effectivePayerId
+          ? payerNames.get(effectivePayerId) ?? null
+          : null,
+      };
+    }),
+  };
+}
+
+export async function updatePayerAssignments(
+  assignments: Array<{
+    scope: "client" | "site";
+    targetId: string;
+    payerId?: string | null;
+  }>,
+): Promise<{ updated: number }> {
+  const uniqueKeys = new Set<string>();
+  for (const assignment of assignments) {
+    const key = `${assignment.scope}:${assignment.targetId}`;
+    if (uniqueKeys.has(key)) {
+      throw new InvoiceServiceError("Объект указан в списке несколько раз", 400);
+    }
+    uniqueKeys.add(key);
+  }
+
+  await db.transaction(async (tx) => {
+    const payerIds = [
+      ...new Set(
+        assignments
+          .map((item) => item.payerId)
+          .filter((value): value is string => !!value),
+      ),
+    ];
+    if (payerIds.length) {
+      const found = await tx
+        .select({ id: invoicePayersTable.id })
+        .from(invoicePayersTable)
+        .where(inArray(invoicePayersTable.id, payerIds));
+      if (found.length !== payerIds.length) {
+        throw new InvoiceServiceError("Выбранный плательщик не найден", 400);
+      }
+    }
+
+    for (const assignment of assignments) {
+      if (assignment.scope === "client") {
+        const [updated] = await tx
+          .update(clientsTable)
+          .set({ defaultPayerId: assignment.payerId ?? null })
+          .where(eq(clientsTable.id, assignment.targetId))
+          .returning({ id: clientsTable.id });
+        if (!updated) {
+          throw new InvoiceServiceError("Клиент не найден", 404);
+        }
+      } else {
+        const [updated] = await tx
+          .update(sitesTable)
+          .set({ payerId: assignment.payerId ?? null })
+          .where(eq(sitesTable.id, assignment.targetId))
+          .returning({ id: sitesTable.id });
+        if (!updated) {
+          throw new InvoiceServiceError("Объект не найден", 404);
+        }
+      }
+    }
+  });
+  return { updated: assignments.length };
+}
+
+type PreviewFilters = {
+  dateFrom: string;
+  dateTo: string;
+  payerId?: string;
+  branch?: string;
+  deliveryTypes?: string[];
+  actMode: ActMode;
+};
+
+type RawDelivery = {
+  id: string;
+  siteId: string;
+  siteName: string;
+  address: string;
+  branch: string;
+  clientId: string;
+  clientName: string;
+  clientPayerId: string | null;
+  payerId: string | null;
+  legacyDriver: string;
+  driverName: string | null;
+  actualDate: string | null;
+  deliveryType: string | null;
+  siteDeliveryType: string;
+  orderId: string | null;
+  additionalOrderStatus: string | null;
+  actApprovedAt: Date | null;
+};
+
+export async function previewInvoiceDeliveries(
+  filters: PreviewFilters,
+  database: DbOrTx = db,
+) {
+  const settings = await readInvoiceSettings(database);
+  if (filters.dateFrom > filters.dateTo) {
+    throw new InvoiceServiceError("Дата начала периода позже даты окончания", 400);
+  }
+  const rows = await database
+    .select({
+      id: deliveriesTable.id,
+      siteId: sitesTable.id,
+      siteName: sitesTable.name,
+      address: sitesTable.address,
+      branch: sitesTable.branch,
+      clientId: clientsTable.id,
+      clientName: clientsTable.name,
+      clientPayerId: clientsTable.defaultPayerId,
+      payerId: sitesTable.payerId,
+      legacyDriver: deliveriesTable.legacyDriver,
+      driverName: appUsersTable.name,
+      actualDate: deliveriesTable.actualDate,
+      deliveryType: deliveriesTable.deliveryType,
+      siteDeliveryType: sitesTable.deliveryType,
+      orderId: deliveriesTable.orderId,
+      additionalOrderStatus: deliveriesTable.additionalOrderStatus,
+      actApprovedAt: deliveriesTable.actApprovedAt,
+    })
+    .from(deliveriesTable)
+    .innerJoin(sitesTable, eq(deliveriesTable.siteId, sitesTable.id))
+    .innerJoin(clientsTable, eq(sitesTable.clientId, clientsTable.id))
+    .leftJoin(appUsersTable, eq(deliveriesTable.driverUserId, appUsersTable.id))
+    .where(
+      and(
+        gte(deliveriesTable.actualDate, filters.dateFrom),
+        lte(deliveriesTable.actualDate, filters.dateTo),
+        gte(deliveriesTable.actualDate, settings.accountingSince),
+        isNull(deliveriesTable.archivedAt),
+        isNull(deliveriesTable.deletionPendingAt),
+        filters.branch ? eq(sitesTable.branch, filters.branch) : undefined,
+        filters.payerId
+          ? or(
+              eq(sitesTable.payerId, filters.payerId),
+              and(
+                isNull(sitesTable.payerId),
+                eq(clientsTable.defaultPayerId, filters.payerId),
+              ),
+            )
+          : undefined,
+      ),
+    );
+  const rawRows = rows as RawDelivery[];
+  const deliveryIds = rawRows.map((row) => row.id);
+  const payerRows = await database
+    .select({
+      id: invoicePayersTable.id,
+      legalName: invoicePayersTable.legalName,
+      inn: invoicePayersTable.inn,
+    })
+    .from(invoicePayersTable)
+    .orderBy(invoicePayersTable.legalName);
+  const payerById = new Map(payerRows.map((payer) => [payer.id, payer]));
+
+  const [photoCounts, reservedRows] =
+    deliveryIds.length === 0
+      ? [[], []]
+      : await Promise.all([
+          database
+            .select({
+              deliveryId: deliveryPhotosTable.deliveryId,
+              count: count(),
+            })
+            .from(deliveryPhotosTable)
+            .where(
+              and(
+                inArray(deliveryPhotosTable.deliveryId, deliveryIds),
+                isNull(deliveryPhotosTable.deletionPendingAt),
+              ),
+            )
+            .groupBy(deliveryPhotosTable.deliveryId),
+          database
+            .select({
+              deliveryId: invoiceRequestDeliveriesTable.deliveryId,
+            })
+            .from(invoiceRequestDeliveriesTable)
+            .where(
+              and(
+                inArray(invoiceRequestDeliveriesTable.deliveryId, deliveryIds),
+                isNull(invoiceRequestDeliveriesTable.releasedAt),
+              ),
+            ),
+        ]);
+  const photosByDelivery = new Map(
+    photoCounts.map((row) => [row.deliveryId, Number(row.count)]),
+  );
+  const reservedIds = new Set(reservedRows.map((row) => row.deliveryId));
+
+  const additionalRows = rawRows.filter((row) =>
+    isAdditionalOrderType(
+      (row.deliveryType ?? "").trim() || row.siteDeliveryType.trim(),
+    ) &&
+    !isNoGoodsServiceType(
+      (row.deliveryType ?? "").trim() || row.siteDeliveryType.trim(),
+    ),
+  );
+  const orderIds = [
+    ...new Set(
+      additionalRows
+        .map((row) => row.orderId)
+        .filter((id): id is string => !!id),
+    ),
+  ];
+  const itemRows =
+    orderIds.length === 0
+      ? []
+      : await database
+          .select({
+            orderId: orderItemsTable.orderId,
+            productId: productsTable.id,
+            name: productsTable.name,
+            unit: productsTable.unit,
+            quantity: orderItemsTable.quantity,
+            orderPrice: orderItemsTable.price,
+            cardPrice: productsTable.price,
+            purchasePrice: productsTable.purchasePrice,
+          })
+          .from(orderItemsTable)
+          .innerJoin(productsTable, eq(orderItemsTable.productId, productsTable.id))
+          .where(inArray(orderItemsTable.orderId, orderIds));
+  const itemsByOrder = new Map<string, typeof itemRows>();
+  for (const item of itemRows) {
+    const list = itemsByOrder.get(item.orderId) ?? [];
+    list.push(item);
+    itemsByOrder.set(item.orderId, list);
+  }
+
+  const normalizedTypeRows = rawRows
+    .map((row) => {
+      const deliveryType = (row.deliveryType ?? "").trim() || row.siteDeliveryType.trim();
+      return { ...row, deliveryType };
+    })
+    .filter(
+      (row) =>
+        !filters.deliveryTypes?.length ||
+        filters.deliveryTypes.includes(row.deliveryType),
+    );
+  const deliveries = normalizedTypeRows.map((row) => {
+    const actualDate = row.actualDate ?? "";
+    const payerId = row.payerId ?? row.clientPayerId;
+    const payer = payerId ? payerById.get(payerId) : undefined;
+    const isAdditional = isAdditionalOrderType(row.deliveryType);
+    const orderLines =
+      isAdditional &&
+      !isNoGoodsServiceType(row.deliveryType) &&
+      row.orderId
+        ? (itemsByOrder.get(row.orderId) ?? [])
+        : [];
+    const items = orderLines.map((item) => {
+      const quantity = Number(item.quantity);
+      const cardPrice = Number(item.cardPrice);
+      const unitPrice =
+        actualDate >= PRODUCT_CARD_PRICE_EFFECTIVE_FROM && cardPrice > 0
+          ? cardPrice
+          : 0;
+      return {
+        productId: item.productId,
+        name: item.name,
+        unit: item.unit,
+        quantity,
+        unitPrice,
+        lineTotal: Number(centsToMoney(amountToCents(quantity, unitPrice))),
+        purchasePrice: Number(item.purchasePrice),
+        belowCost: unitPrice < Number(item.purchasePrice),
+        orderPrices: [Number(item.orderPrice)],
+      };
+    });
+    let blockerReason: string | null = null;
+    if (!row.deliveryType) blockerReason = "у объекта не указан тип";
+    else if (!payerId) blockerReason = "не выбран плательщик";
+    else if (isAdditional && !row.orderId) {
+      blockerReason = "в допе нет позиций";
+    } else if (isAdditional && orderLines.length === 0) {
+      blockerReason = "в допе нет позиций";
+    } else if (
+      isAdditional &&
+      (actualDate < PRODUCT_CARD_PRICE_EFFECTIVE_FROM ||
+        orderLines.some((item) => Number(item.cardPrice) <= 0))
+    ) {
+      blockerReason = "нет цены товара на дату факта";
+    } else if (
+      row.additionalOrderStatus === "pending_confirmation" ||
+      row.additionalOrderStatus === "rejected"
+    ) {
+      blockerReason = "допзаказ не подтверждён логистом";
+    } else if (reservedIds.has(row.id)) {
+      blockerReason = "уже входит в заявку";
+    }
+    const actCount = photosByDelivery.get(row.id) ?? 0;
+    const actStatus: "none" | "pending" | "approved" = row.actApprovedAt
+      ? "approved"
+      : actCount > 0
+        ? "pending"
+        : "none";
+    if (
+      !blockerReason &&
+      ((filters.actMode === "with_act" && actStatus === "none") ||
+        (filters.actMode === "approved" && actStatus !== "approved"))
+    ) {
+      blockerReason = actStatus === "none" ? "нет акта" : "акт не утверждён";
+    }
+    return {
+      id: row.id,
+      siteId: row.siteId,
+      siteName: row.siteName,
+      address: row.address,
+      clientId: row.clientId,
+      clientName: row.clientName,
+      payerId: payer?.id ?? null,
+      payerName: payer?.legalName ?? null,
+      branch: row.branch,
+      driver: row.driverName || row.legacyDriver || "",
+      actualDate,
+      deliveryType: row.deliveryType,
+      actStatus,
+      eligible: !blockerReason,
+      blockerReason,
+      additionalOrder: isAdditional,
+      items,
+      goodsAmount: items.reduce((sum, item) => sum + item.lineTotal, 0),
+      pointKey: `${row.siteId}:${actualDate}`,
+      _itemsForTotals: items,
+    };
+  });
+  const amountByAdditionalOrder = deliveries
+    .filter((row) => row.additionalOrder)
+    .reduce(
+      (sum, row) =>
+        sum +
+        row._itemsForTotals.reduce(
+          (itemSum, item) =>
+            itemSum + amountToCents(item.quantity, item.unitPrice),
+          0,
+        ),
+      0,
+    );
+  const deliveryPoints = countDeliveryPoints(
+    deliveries.map((row) => ({ siteId: row.siteId, actualDate: row.actualDate })),
+  );
+  const response = {
+    settings,
+    deliveries: deliveries.map(({ _itemsForTotals: _internal, ...row }) => row),
+    payers: payerRows,
+    branches: [...new Set(deliveries.map((row) => row.branch))].sort((a, b) =>
+      a.localeCompare(b, "ru"),
+    ),
+    deliveryTypes: [
+      ...new Set(deliveries.map((row) => row.deliveryType).filter(Boolean)),
+    ].sort((a, b) => a.localeCompare(b, "ru")),
+    deliveryPoints,
+    additionalOrderCount: deliveries.filter((row) => row.additionalOrder).length,
+    additionalOrderAmount: Number(centsToMoney(amountByAdditionalOrder)),
+  };
+  return response;
+}
+
+function mapInvoiceLine(row: typeof invoiceRequestLinesTable.$inferSelect) {
+  const unitPrice = Number(row.unitPrice);
+  const purchasePrice = Number(row.purchasePrice);
+  return {
+    id: row.id,
+    productId: row.productId,
+    lineType: row.lineType,
+    name: row.name,
+    unit: row.unit,
+    quantity: Number(row.quantity),
+    unitPrice,
+    lineTotal: Number(row.lineTotal),
+    vatAmount: Number(row.vatAmount),
+    purchasePrice,
+    belowCost: row.lineType === "product" && unitPrice < purchasePrice,
+    sourceOrderPrices: row.sourceOrderPrices.map(Number),
+    originalQuantity:
+      row.originalQuantity == null ? null : Number(row.originalQuantity),
+    originalUnitPrice:
+      row.originalUnitPrice == null ? null : Number(row.originalUnitPrice),
+    adjustmentReason: row.adjustmentReason,
+  };
+}
+
+export async function getInvoiceRequest(id: string, database: DbOrTx = db) {
+  const [request] = await database
+    .select()
+    .from(invoiceRequestsTable)
+    .where(eq(invoiceRequestsTable.id, id));
+  if (!request) throw new InvoiceServiceError("Заявка не найдена", 404);
+  const [lines, deliveries] = await Promise.all([
+    database
+      .select()
+      .from(invoiceRequestLinesTable)
+      .where(eq(invoiceRequestLinesTable.invoiceRequestId, id))
+      .orderBy(invoiceRequestLinesTable.createdAt),
+    database
+      .select()
+      .from(invoiceRequestDeliveriesTable)
+      .where(eq(invoiceRequestDeliveriesTable.invoiceRequestId, id))
+      .orderBy(invoiceRequestDeliveriesTable.actualDate),
+  ]);
+  return {
+    id: request.id,
+    payerId: request.payerId,
+    payerName: request.payerName,
+    payerInn: request.payerInn,
+    periodLabel: request.periodLabel,
+    periodStart: request.periodStart,
+    periodEnd: request.periodEnd,
+    invoiceDate: request.invoiceDate,
+    branch: request.branch,
+    deliveryTypes: request.deliveryTypes,
+    comment: request.comment,
+    status: request.status,
+    deliveryPointCount: request.deliveryPointCount,
+    subtotal: Number(request.subtotal),
+    vatAmount: Number(request.vatAmount),
+    total: Number(request.total),
+    createdAt: request.createdAt.toISOString(),
+    sentAt: request.sentAt?.toISOString() ?? null,
+    cancelledAt: request.cancelledAt?.toISOString() ?? null,
+    cancelReason: request.cancelReason,
+    lines: lines.map(mapInvoiceLine),
+    deliveries: deliveries.map((delivery) => ({
+      deliveryId: delivery.deliveryId,
+      siteId: delivery.siteId,
+      siteName: delivery.siteName,
+      siteAddress: delivery.siteAddress,
+      clientName: delivery.clientName,
+      branch: delivery.branch,
+      driver: delivery.driver,
+      actualDate: delivery.actualDate,
+      deliveryType: delivery.deliveryType,
+      actStatus: delivery.actStatus,
+    })),
+  };
+}
+
+function amountLine(quantity: number, unitPrice: number, vatRate: number) {
+  const lineTotalCents = amountToCents(quantity, unitPrice);
+  return {
+    lineTotal: centsToMoney(lineTotalCents),
+    vatAmount: centsToMoney(inclusiveVatCents(lineTotalCents, vatRate)),
+  };
+}
+
+async function recalculateInvoiceRequest(
+  tx: DbOrTx,
+  id: string,
+  deliveryPointCount: number,
+): Promise<void> {
+  const lines = await tx
+    .select({
+      quantity: invoiceRequestLinesTable.quantity,
+      lineTotal: invoiceRequestLinesTable.lineTotal,
+      vatAmount: invoiceRequestLinesTable.vatAmount,
+    })
+    .from(invoiceRequestLinesTable)
+    .where(eq(invoiceRequestLinesTable.invoiceRequestId, id));
+  const totalCents = lines.reduce(
+    (sum, line) => sum + moneyToCents(line.lineTotal),
+    0,
+  );
+  const vatCents = lines.reduce(
+    (sum, line) => sum + moneyToCents(line.vatAmount),
+    0,
+  );
+  await tx
+    .update(invoiceRequestsTable)
+    .set({
+      subtotal: centsToMoney(totalCents),
+      total: centsToMoney(totalCents),
+      vatAmount: centsToMoney(vatCents),
+      deliveryPointCount,
+    })
+    .where(eq(invoiceRequestsTable.id, id));
+}
+
+export async function createInvoiceRequest(
+  input: {
+    payerId: string;
+    deliveryIds: string[];
+    periodLabel: string;
+    periodStart: string;
+    periodEnd: string;
+    invoiceDate: string;
+    branch?: string | null;
+    deliveryTypes?: string[];
+    comment: string;
+    actMode: ActMode;
+  },
+  createdBy: string,
+) {
+  await ensureInvoiceSetup();
+  if (input.periodStart > input.periodEnd) {
+    throw new InvoiceServiceError("Дата начала периода позже даты окончания", 400);
+  }
+  const uniqueIds = [...new Set(input.deliveryIds)];
+  if (uniqueIds.length !== input.deliveryIds.length) {
+    throw new InvoiceServiceError("Доставка указана несколько раз", 400);
+  }
+  return db.transaction(async (tx) => {
+    const locked = await tx
+      .select({ id: deliveriesTable.id })
+      .from(deliveriesTable)
+      .where(inArray(deliveriesTable.id, uniqueIds))
+      .for("update");
+    if (locked.length !== uniqueIds.length) {
+      throw new InvoiceServiceError("Часть доставок больше не найдена", 409);
+    }
+    const preview = await previewInvoiceDeliveries(
+      {
+        dateFrom: input.periodStart,
+        dateTo: input.periodEnd,
+        payerId: input.payerId,
+        branch: input.branch ?? undefined,
+        deliveryTypes: input.deliveryTypes,
+        actMode: input.actMode,
+      },
+      tx,
+    );
+    const byId = new Map(preview.deliveries.map((row) => [row.id, row]));
+    const selected = uniqueIds.map((id) => byId.get(id));
+    if (selected.some((row) => !row)) {
+      throw new InvoiceServiceError(
+        "Доставка не попадает в период или заданные фильтры",
+        400,
+      );
+    }
+    const blocked = selected.filter((row) => row && !row.eligible);
+    if (blocked.length) {
+      throw new InvoiceServiceError(
+        `Нельзя включить доставки: ${blocked.map((row) => `${row!.siteName}: ${row!.blockerReason}`).join("; ")}`,
+        409,
+      );
+    }
+    const payer = preview.payers.find((candidate) => candidate.id === input.payerId);
+    if (!payer) throw new InvoiceServiceError("Плательщик не найден", 400);
+
+    const chosen = selected.filter((row): row is NonNullable<typeof row> => !!row);
+    const points = countDeliveryPoints(
+      chosen.map((row) => ({ siteId: row.siteId, actualDate: row.actualDate })),
+    );
+    const [request] = await tx
+      .insert(invoiceRequestsTable)
+      .values({
+        payerId: payer.id,
+        payerName: payer.legalName,
+        payerInn: payer.inn,
+        periodLabel: input.periodLabel.trim(),
+        periodStart: input.periodStart,
+        periodEnd: input.periodEnd,
+        invoiceDate: input.invoiceDate,
+        branch: input.branch ?? null,
+        deliveryTypes: input.deliveryTypes ?? [],
+        comment: input.comment.trim(),
+        deliveryPointCount: points,
+        createdBy,
+      })
+      .returning();
+
+    const aggregate = new Map<
+      string,
+      {
+        productId: string;
+        name: string;
+        unit: string;
+        quantity: number;
+        unitPrice: number;
+        purchasePrice: number;
+        orderPrices: Set<number>;
+      }
+    >();
+    for (const delivery of chosen) {
+      if (!delivery.additionalOrder) continue;
+      for (const item of delivery.items) {
+        const key = `${item.productId}:${item.unitPrice}`;
+        const line = aggregate.get(key) ?? {
+          productId: item.productId,
+          name: item.name,
+          unit: item.unit,
+          quantity: 0,
+          unitPrice: item.unitPrice,
+          purchasePrice: 0,
+          orderPrices: new Set<number>(),
+        };
+        line.quantity += item.quantity;
+        line.purchasePrice = item.purchasePrice;
+        for (const sourcePrice of item.orderPrices) line.orderPrices.add(sourcePrice);
+        aggregate.set(key, line);
+      }
+    }
+
+    const settings = await readInvoiceSettings(tx);
+    const linesToInsert: (typeof invoiceRequestLinesTable.$inferInsert)[] = [
+      ...aggregate.values(),
+    ].map((line) => ({
+      invoiceRequestId: request.id,
+      productId: line.productId,
+      lineType: "product" as const,
+      name: line.name,
+      unit: line.unit,
+      quantity: line.quantity.toFixed(4),
+      unitPrice: line.unitPrice.toFixed(4),
+      ...amountLine(line.quantity, line.unitPrice, settings.vatRate),
+      purchasePrice: line.purchasePrice.toFixed(4),
+      sourceOrderPrices: [...line.orderPrices].sort((a, b) => a - b).map(String),
+    }));
+    if (points > 0 && settings.deliveryPricePerPoint > 0) {
+      linesToInsert.push({
+        invoiceRequestId: request.id,
+        productId: null,
+        lineType: "delivery" as const,
+        name: "Доставка МС и оборудования",
+        unit: "шт",
+        quantity: points.toFixed(4),
+        unitPrice: settings.deliveryPricePerPoint.toFixed(4),
+        ...amountLine(points, settings.deliveryPricePerPoint, settings.vatRate),
+        purchasePrice: "0.0000",
+        sourceOrderPrices: [],
+      });
+    }
+    if (linesToInsert.length) {
+      await tx.insert(invoiceRequestLinesTable).values(linesToInsert);
+    }
+    await tx.insert(invoiceRequestDeliveriesTable).values(
+      chosen.map((delivery) => ({
+        invoiceRequestId: request.id,
+        deliveryId: delivery.id,
+        siteId: delivery.siteId,
+        siteName: delivery.siteName,
+        siteAddress: delivery.address,
+        clientName: delivery.clientName,
+        branch: delivery.branch,
+        driver: delivery.driver,
+        actualDate: delivery.actualDate,
+        deliveryType: delivery.deliveryType,
+        actStatus: delivery.actStatus,
+      })),
+    );
+    await recalculateInvoiceRequest(tx, request.id, points);
+    return getInvoiceRequest(request.id, tx);
+  });
+}
+
+export async function listInvoiceRequests(filters: {
+  status?: "draft" | "sent" | "cancelled";
+  payerId?: string;
+}) {
+  const rows = await db
+    .select({ id: invoiceRequestsTable.id })
+    .from(invoiceRequestsTable)
+    .where(
+      and(
+        filters.status ? eq(invoiceRequestsTable.status, filters.status) : undefined,
+        filters.payerId ? eq(invoiceRequestsTable.payerId, filters.payerId) : undefined,
+      ),
+    )
+    .orderBy(sql`${invoiceRequestsTable.createdAt} desc`);
+  return Promise.all(rows.map((row) => getInvoiceRequest(row.id)));
+}
+
+export async function updateInvoiceRequest(
+  id: string,
+  patch: {
+    periodLabel?: string;
+    invoiceDate?: string;
+    comment?: string;
+    lineUpdates?: Array<{
+      id: string;
+      quantity: number;
+      unitPrice: number;
+      reason: string;
+    }>;
+    addLines?: Array<{
+      name: string;
+      unit: string;
+      quantity: number;
+      unitPrice: number;
+      reason: string;
+    }>;
+  },
+  isAdmin: boolean,
+) {
+  return db.transaction(async (tx) => {
+    const [request] = await tx
+      .select()
+      .from(invoiceRequestsTable)
+      .where(eq(invoiceRequestsTable.id, id))
+      .for("update");
+    if (!request) throw new InvoiceServiceError("Заявка не найдена", 404);
+    if (request.status === "cancelled") {
+      throw new InvoiceServiceError("Отменённую заявку нельзя менять", 409);
+    }
+    if (request.status === "sent" && !isAdmin) {
+      throw new InvoiceServiceError(
+        "После отправки заявку может исправить только администратор",
+        403,
+      );
+    }
+    if (
+      patch.periodLabel !== undefined ||
+      patch.invoiceDate !== undefined ||
+      patch.comment !== undefined
+    ) {
+      await tx
+        .update(invoiceRequestsTable)
+        .set({
+          ...(patch.periodLabel === undefined
+            ? {}
+            : { periodLabel: patch.periodLabel.trim() }),
+          ...(patch.invoiceDate === undefined
+            ? {}
+            : { invoiceDate: patch.invoiceDate }),
+          ...(patch.comment === undefined ? {} : { comment: patch.comment.trim() }),
+        })
+        .where(eq(invoiceRequestsTable.id, id));
+    }
+    const currentLines = await tx
+      .select()
+      .from(invoiceRequestLinesTable)
+      .where(eq(invoiceRequestLinesTable.invoiceRequestId, id));
+    const lineMap = new Map(currentLines.map((line) => [line.id, line]));
+    const seenUpdates = new Set<string>();
+    const settings = await readInvoiceSettings(tx);
+    for (const update of patch.lineUpdates ?? []) {
+      if (seenUpdates.has(update.id)) {
+        throw new InvoiceServiceError("Строка указана несколько раз", 400);
+      }
+      seenUpdates.add(update.id);
+      const line = lineMap.get(update.id);
+      if (!line) throw new InvoiceServiceError("Строка заявки не найдена", 404);
+      if (!update.reason.trim()) {
+        throw new InvoiceServiceError("Укажите причину изменения строки", 400);
+      }
+      const quantityChanged = Number(line.quantity) !== update.quantity;
+      const priceChanged = Number(line.unitPrice) !== update.unitPrice;
+      if (!quantityChanged && !priceChanged) continue;
+      const totals = amountLine(update.quantity, update.unitPrice, settings.vatRate);
+      await tx
+        .update(invoiceRequestLinesTable)
+        .set({
+          quantity: update.quantity.toFixed(4),
+          unitPrice: update.unitPrice.toFixed(4),
+          lineTotal: totals.lineTotal,
+          vatAmount: totals.vatAmount,
+          originalQuantity: line.originalQuantity ?? line.quantity,
+          originalUnitPrice: line.originalUnitPrice ?? line.unitPrice,
+          adjustmentReason: update.reason.trim(),
+        })
+        .where(eq(invoiceRequestLinesTable.id, update.id));
+    }
+    for (const item of patch.addLines ?? []) {
+      if (!item.reason.trim()) {
+        throw new InvoiceServiceError("Укажите причину добавления строки", 400);
+      }
+      const totals = amountLine(item.quantity, item.unitPrice, settings.vatRate);
+      await tx.insert(invoiceRequestLinesTable).values({
+        invoiceRequestId: id,
+        lineType: "manual",
+        name: item.name.trim(),
+        unit: item.unit.trim(),
+        quantity: item.quantity.toFixed(4),
+        unitPrice: item.unitPrice.toFixed(4),
+        ...totals,
+        purchasePrice: "0.0000",
+        sourceOrderPrices: [],
+        adjustmentReason: item.reason.trim(),
+      });
+    }
+    await recalculateInvoiceRequest(tx, id, request.deliveryPointCount);
+    return getInvoiceRequest(id, tx);
+  });
+}
+
+export async function submitInvoiceRequest(id: string) {
+  const [row] = await db
+    .update(invoiceRequestsTable)
+    .set({ status: "sent", sentAt: new Date() })
+    .where(
+      and(
+        eq(invoiceRequestsTable.id, id),
+        eq(invoiceRequestsTable.status, "draft"),
+      ),
+    )
+    .returning({ id: invoiceRequestsTable.id });
+  if (!row) {
+    const [existing] = await db
+      .select({ id: invoiceRequestsTable.id })
+      .from(invoiceRequestsTable)
+      .where(eq(invoiceRequestsTable.id, id));
+    if (!existing) throw new InvoiceServiceError("Заявка не найдена", 404);
+    throw new InvoiceServiceError("Отправить можно только черновик", 409);
+  }
+  return getInvoiceRequest(id);
+}
+
+export async function cancelInvoiceRequest(id: string, reason: string) {
+  return db.transaction(async (tx) => {
+    const [request] = await tx
+      .select()
+      .from(invoiceRequestsTable)
+      .where(eq(invoiceRequestsTable.id, id))
+      .for("update");
+    if (!request) throw new InvoiceServiceError("Заявка не найдена", 404);
+    if (request.status === "cancelled") {
+      throw new InvoiceServiceError("Заявка уже отменена", 409);
+    }
+    if (!reason.trim()) {
+      throw new InvoiceServiceError("Укажите причину отмены", 400);
+    }
+    await tx
+      .update(invoiceRequestsTable)
+      .set({
+        status: "cancelled",
+        cancelledAt: new Date(),
+        cancelReason: reason.trim(),
+      })
+      .where(eq(invoiceRequestsTable.id, id));
+    await tx
+      .update(invoiceRequestDeliveriesTable)
+      .set({ releasedAt: new Date() })
+      .where(
+        and(
+          eq(invoiceRequestDeliveriesTable.invoiceRequestId, id),
+          isNull(invoiceRequestDeliveriesTable.releasedAt),
+        ),
+      );
+    return getInvoiceRequest(id, tx);
+  });
+}
+
+export async function listLegacyInvoiceOrders() {
+  const rows = await db
+    .select({
+      id: ordersTable.id,
+      clientName: clientsTable.name,
+      createdAt: ordersTable.createdAt,
+      plannedMonth: ordersTable.plannedMonth,
+    })
+    .from(ordersTable)
+    .innerJoin(clientsTable, eq(ordersTable.clientId, clientsTable.id))
+    .where(
+      or(
+        isNull(ordersTable.plannedMonth),
+        sql`${ordersTable.plannedMonth} !~ '^(19[0-9]{2}|20[0-9]{2}|21[0-9]{2})-(0[1-9]|1[0-2])$'`,
+      ),
+    )
+    .orderBy(sql`${ordersTable.createdAt} desc`);
+  return rows.map((row) => ({
+    id: row.id,
+    clientName: row.clientName,
+    createdAt: row.createdAt.toISOString(),
+    plannedMonth: row.plannedMonth,
+    problem: row.plannedMonth ? "некорректный месяц" : "месяц не указан",
+  }));
+}

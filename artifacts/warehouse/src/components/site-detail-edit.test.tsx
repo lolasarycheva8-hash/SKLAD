@@ -99,7 +99,7 @@ it.each(["logistician", "admin"])("%s сохраняет карточку нап
       name: "Новое название", address: "Адрес", branch: "Куст", customer: "",
       clientId: "client-test", manager: "Менеджер", managerContact: "+7 (999) 111-11-11",
       director: "Руководитель", project: "Проект", driverUserId: "driver-test",
-      deliveryType: "", features: "Новый вход",
+      serviceMode: "monthly", features: "Новый вход",
     },
   });
   expect(state.propose).not.toHaveBeenCalled();

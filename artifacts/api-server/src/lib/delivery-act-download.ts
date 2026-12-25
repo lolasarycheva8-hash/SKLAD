@@ -2,12 +2,14 @@ import { ZipArchive } from "archiver";
 import { once } from "node:events";
 import { finished } from "node:stream";
 import type { Readable, Writable } from "node:stream";
+import { ensureDeliveryActFileNameExtension } from "./delivery-acts.ts";
 
 export const MAX_DELIVERY_ACT_FILES = 2_000;
 
 export type DeliveryActArchiveItem = {
   objectPath: string;
   fileName: string;
+  mimeType?: string | null;
   actualDate: string | null;
   siteName: string;
 };
@@ -69,7 +71,10 @@ export function deliveryActArchiveEntryName(
   occurrence = 1,
 ): string {
   const site = sanitizeArchiveName(item.siteName, "объект");
-  const file = sanitizeArchiveName(item.fileName, "акт");
+  const file = sanitizeArchiveName(
+    ensureDeliveryActFileNameExtension(item.fileName, item.mimeType),
+    "акт",
+  );
   const extensionMatch = file.match(/(\.[A-Za-z0-9]{1,10})$/);
   const extension = extensionMatch?.[1] ?? "";
   const date = item.actualDate

@@ -1,3 +1,4 @@
+import { extractApiError } from "@workspace/api-client-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
@@ -12,7 +13,6 @@ import {
   useCreateSitesBulk,
   getListSitesQueryKey,
   useListTradeNames,
-  useListDeliveryTypes,
   useListOrderClientLookup,
   useListDrivers,
   useCreateTradeName,
@@ -85,7 +85,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { usePermissions } from "@/hooks/use-permissions";
+import { isLogisticianRole, usePermissions } from "@/hooks/use-permissions";
 import { cn } from "@/lib/utils";
 import {
   AlertDialog,
@@ -109,6 +109,8 @@ import {
   resolveImportClient,
 } from "@/lib/client-import";
 
+import { SiteServiceModeSelect, SERVICE_MODES, siteServiceMode, parseServiceMode, type ServiceMode } from "@/components/site-service-mode";
+
 type FormState = {
   name: string;
   address: string;
@@ -118,10 +120,11 @@ type FormState = {
   clientId: string;
   manager: string;
   managerContact: string;
+  storeCode: string;
   director: string;
   project: string;
   driverUserId: string;
-  deliveryType: string;
+  serviceMode: ServiceMode;
   features: string;
 };
 
@@ -134,15 +137,17 @@ const EMPTY_FORM: FormState = {
   clientId: "",
   manager: "",
   managerContact: "",
+  storeCode: "",
   director: "",
   project: "",
   driverUserId: "",
-  deliveryType: "",
+  serviceMode: "monthly",
   features: "",
 };
 
 const TEMPLATE_HEADERS = [
   "Название",
+  "Код магазина",
   "Адрес",
   "Куст",
   "Торговое название объекта",
@@ -152,7 +157,7 @@ const TEMPLATE_HEADERS = [
   "Руководитель",
   "Проект",
   "Водитель",
-  "Тип поставки",
+  "Формат обслуживания",
   "Особенности",
 ];
 const EXPORT_HEADERS = ["ID объекта", ...TEMPLATE_HEADERS];
@@ -164,7 +169,7 @@ const FILTER_FIELDS: { key: keyof Site; label: string }[] = [
   { key: "manager", label: "Менеджер" },
   { key: "director", label: "Руководитель" },
   { key: "driver", label: "Водитель" },
-  { key: "deliveryType", label: "Тип поставки" },
+  { key: "serviceMode", label: "Формат обслуживания" },
 ];
 
 type SortField =
@@ -177,7 +182,7 @@ type SortField =
   | "director"
   | "project"
   | "driver"
-  | "deliveryType"
+  | "serviceMode"
   | "createdAt";
 
 const dateFormatter = new Intl.DateTimeFormat("ru-RU", {
@@ -199,6 +204,7 @@ const CHANGE_FIELD_LABELS: Record<string, string> = {
   project: "Проект",
   driverUserId: "Водитель",
   deliveryType: "Тип поставки",
+  serviceMode: "Формат обслуживания",
 };
 
 export default function Sites() {
@@ -207,6 +213,7 @@ export default function Sites() {
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [templateDownloaded, setTemplateDownloaded] = useState(false);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [deleteTarget, setDeleteTarget] = useState<Site | null>(null);
   const [closeTarget, setCloseTarget] = useState<Site | null>(null);
@@ -229,6 +236,10 @@ export default function Sites() {
   );
   const isDeliveryImportFlow =
     routeParams.get("fromDeliveryImport") === "1";
+  const missingSiteNames = useMemo(
+    () => isDeliveryImportFlow ? routeParams.getAll("missingSite").filter((name) => name.trim()) : [],
+    [isDeliveryImportFlow, routeParams],
+  );
   const deliveryImportMonth = routeParams.get("month");
   const deliveryImportMode =
     routeParams.get("importMode") === "add" ? "add" : "replace";
@@ -250,7 +261,7 @@ export default function Sites() {
   const { canEdit, isAdmin, user } = usePermissions();
   const canEditSites = canEdit("sites");
   const hasCompactMobileHeader =
-    user?.role === "logistician" || user?.role === "manager";
+    isLogisticianRole(user?.role);
   const { data: pendingChangeRequests = [] } = useListSiteChangeRequests(
     { status: "pending" },
     {
@@ -270,13 +281,14 @@ export default function Sites() {
 
   useEffect(() => {
     if (!canEditSites || routeParams.get("add") !== "1") return;
-    setForm(EMPTY_FORM);
+    setForm({ ...EMPTY_FORM, name: missingSiteNames[0] ?? "" });
     setDialogOpen(true);
     const preservedParams = new URLSearchParams();
     if (isDeliveryImportFlow) {
       preservedParams.set("fromDeliveryImport", "1");
       if (deliveryImportMonth) preservedParams.set("month", deliveryImportMonth);
       preservedParams.set("importMode", deliveryImportMode);
+      missingSiteNames.forEach((name) => preservedParams.append("missingSite", name));
     }
     const search = preservedParams.toString();
     setLocation(search ? `/sites?${search}` : "/sites");
@@ -286,6 +298,7 @@ export default function Sites() {
     canEditSites,
     isDeliveryImportFlow,
     routeParams,
+    missingSiteNames,
     setLocation,
   ]);
 
@@ -301,7 +314,6 @@ export default function Sites() {
       queryKey: getListSiteBranchLookupQueryKey(),
     },
   });
-  const { data: deliveryTypes } = useListDeliveryTypes();
   const {
     data: clients = [],
     isLoading: clientsLoading,
@@ -321,7 +333,7 @@ export default function Sites() {
         toast({
           title: "Ошибка",
           description:
-            error?.data?.error ?? error?.response?.data?.error ?? error.message,
+            extractApiError(error)?.message ?? error.message,
           variant: "destructive",
         });
       },
@@ -337,7 +349,7 @@ export default function Sites() {
         toast({
           title: "Ошибка",
           description:
-            error?.data?.error ?? error?.response?.data?.error ?? error.message,
+            extractApiError(error)?.message ?? error.message,
           variant: "destructive",
         });
       },
@@ -405,7 +417,7 @@ export default function Sites() {
       FILTER_FIELDS.every(({ key }) => {
         const value = fieldFilters[key];
         if (!value) return true;
-        return String(site[key] ?? "") === value;
+        return (key === "serviceMode" ? SERVICE_MODES[siteServiceMode(site)] : String(site[key] ?? "")) === value;
       }),
     );
 
@@ -430,8 +442,8 @@ export default function Sites() {
           return a.project.localeCompare(b.project, "ru") * dir;
         case "driver":
           return a.driver.localeCompare(b.driver, "ru") * dir;
-        case "deliveryType":
-          return a.deliveryType.localeCompare(b.deliveryType, "ru") * dir;
+        case "serviceMode":
+          return SERVICE_MODES[siteServiceMode(a)].localeCompare(SERVICE_MODES[siteServiceMode(b)], "ru") * dir;
         case "createdAt":
           return (
             (new Date(a.createdAt).getTime() -
@@ -460,7 +472,7 @@ export default function Sites() {
           Array.from(
             new Set(
               (sites ?? [])
-                .map((site) => String(site[key] ?? "").trim())
+                .map((site) => key === "serviceMode" ? SERVICE_MODES[siteServiceMode(site)] : String(site[key] ?? "").trim())
                 .filter(Boolean),
             ),
           ).sort((a, b) => a.localeCompare(b, "ru")),
@@ -516,11 +528,22 @@ export default function Sites() {
       onSuccess: () => {
         invalidate();
         queryClient.invalidateQueries({ queryKey: getListSiteBranchLookupQueryKey() });
-        setDialogOpen(false);
+        const remaining = missingSiteNames.slice(1);
+        if (missingSiteNames.length > 0) {
+          const params = new URLSearchParams(routeParams);
+          params.delete("add");
+          params.delete("missingSite");
+          remaining.forEach((name) => params.append("missingSite", name));
+          setLocation(`/sites?${params.toString()}`, { replace: true });
+        }
+        setForm({ ...EMPTY_FORM, name: remaining[0] ?? "" });
+        setDialogOpen(remaining.length > 0);
         toast({
           title: "Объект добавлен",
           description: isDeliveryImportFlow
-            ? "Добавьте остальные отсутствующие объекты, затем вернитесь к доставкам и повторно выберите Excel-файл."
+            ? remaining.length > 0
+              ? `Следующий объект: ${remaining[0]}. Осталось добавить: ${remaining.length}.`
+              : "Вернитесь к доставкам и повторно выберите исходный Excel-файл."
             : undefined,
         });
       },
@@ -619,10 +642,17 @@ export default function Sites() {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    if (!templateDownloaded) {
+      toast({ title: "Сначала скачайте и заполните шаблон объектов", variant: "destructive" });
+      return;
+    }
 
     try {
       const headers = await readSheetHeaders(file);
-      const missing = validateTemplateHeaders(headers, TEMPLATE_HEADERS);
+      // «Код магазина» is optional so files made from older templates still import.
+      const missing = validateTemplateHeaders(headers, TEMPLATE_HEADERS.filter(header => header !== "Код магазина").map(header =>
+        header === "Формат обслуживания" && !headers.includes(header) && headers.includes("Тип поставки")
+          ? "Тип поставки" : header));
       if (missing.length > 0) {
         toast({
           title: "Файл не соответствует шаблону",
@@ -655,10 +685,12 @@ export default function Sites() {
           clientId: client.id,
           manager: str(row["Менеджер"]),
           managerContact: str(row["Контакт менеджера"]),
+          storeCode: headers.includes("Код магазина") ? str(row["Код магазина"]).trim() || null : undefined,
           director: str(row["Руководитель"]),
           project: str(row["Проект"]),
           driverUserId: driver?.id ?? null,
-          deliveryType: str(row["Тип поставки"]),
+          deliveryType: headers.includes("Тип поставки") ? str(row["Тип поставки"]) : undefined,
+          serviceMode: parseServiceMode(str(row["Формат обслуживания"])),
           features: str(row["Особенности"]),
         };
       });
@@ -682,6 +714,7 @@ export default function Sites() {
     const rows = (sites ?? []).map((site) => ({
       "ID объекта": site.id,
       Название: site.name,
+      "Код магазина": site.storeCode ?? "",
       Адрес: site.address,
       Куст: site.branch,
       "Торговое название объекта": site.customer,
@@ -693,7 +726,7 @@ export default function Sites() {
       Водитель:
         importDriverOptions.find((driver) => driver.id === site.driverUserId)
           ?.label ?? "",
-      "Тип поставки": site.deliveryType,
+      "Формат обслуживания": SERVICE_MODES[siteServiceMode(site)],
       Особенности: site.features,
     }));
     exportRowsToEditableCsv(
@@ -727,6 +760,9 @@ export default function Sites() {
     downloadTemplate(EXPORT_HEADERS, "шаблон-объекты.xlsx", [
       {
         name: "Справочник клиентов",
+        dropdownForHeader: "Клиент",
+        allowBlank: false,
+        dropdownError: "Выберите компанию из справочника клиентов.",
         headers: ["Название клиента", "Контакт"],
         rows: clientsResult.data.map((client) => ({
           "Название клиента": client.name,
@@ -743,10 +779,11 @@ export default function Sites() {
         hidden: true,
       },
     ]);
+    setTemplateDownloaded(true);
   }
 
   function openCreateDialog() {
-    setForm(EMPTY_FORM);
+    setForm({ ...EMPTY_FORM, name: missingSiteNames[0] ?? "" });
     setDialogOpen(true);
   }
 
@@ -766,10 +803,11 @@ export default function Sites() {
       clientId: form.clientId,
       manager: form.manager,
       managerContact: form.managerContact,
+      storeCode: form.storeCode.trim() || null,
       director: form.director,
       project: form.project,
       driverUserId: form.driverUserId || null,
-      deliveryType: form.deliveryType,
+      serviceMode: form.serviceMode,
       features: form.features,
     };
 
@@ -887,7 +925,7 @@ export default function Sites() {
               data-testid="button-download-template-sites"
             >
               <FileDown className="mr-1 h-4 w-4 md:mr-2" />
-              Шаблон
+              1. Скачать шаблон
             </Button>
             {isAdmin && (
               <Button
@@ -895,13 +933,14 @@ export default function Sites() {
                 onClick={() => fileInputRef.current?.click()}
                 disabled={
                   createSitesBulk.isPending ||
+                  !templateDownloaded ||
                   clientsLoading ||
                   clientsFetching
                 }
                 data-testid="button-import-sites"
               >
                 <Upload className="h-4 w-4 mr-2" />
-                Загрузить шаблон
+                2. Загрузить заполненный шаблон
               </Button>
             )}
             <Button
@@ -1232,8 +1271,8 @@ export default function Sites() {
                 onSort={handleSort}
               />
               <SortableHeader
-                field="deliveryType"
-                label="Тип поставки"
+                field="serviceMode"
+                label="Формат обслуживания"
                 sortField={sortField}
                 sortDir={sortDir}
                 onSort={handleSort}
@@ -1400,9 +1439,9 @@ export default function Sites() {
                   </TableCell>
                   <TableCell
                     className="truncate max-w-[110px] py-1.5"
-                    title={site.deliveryType}
+                    title={SERVICE_MODES[siteServiceMode(site)]}
                   >
-                    {site.deliveryType}
+                    {SERVICE_MODES[siteServiceMode(site)]}
                   </TableCell>
                   <TableCell
                     className="max-w-[220px] truncate py-1.5"
@@ -1626,6 +1665,12 @@ export default function Sites() {
         <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Новый объект</DialogTitle>
+            {missingSiteNames.length > 0 && (
+              <p className="text-sm text-muted-foreground">
+                Из отчёта импорта. Осталось добавить: {missingSiteNames.length}.
+                После сохранения откроется следующий объект.
+              </p>
+            )}
           </DialogHeader>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-2">
@@ -1785,26 +1830,20 @@ export default function Sites() {
                 />
               </div>
               <div className="space-y-2">
-                <Label>Тип поставки</Label>
-                <Select
-                  value={form.deliveryType || "__none__"}
-                  onValueChange={(v) =>
-                    setForm({ ...form, deliveryType: v === "__none__" ? "" : v })
-                  }
-                >
-                  <SelectTrigger data-testid="select-site-delivery-type">
-                    <SelectValue placeholder="Выберите из справочника" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">Не указан</SelectItem>
-                    {(deliveryTypes ?? []).map((t) => (
-                      <SelectItem key={t.id} value={t.name}>
-                        {t.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Label>Формат обслуживания</Label>
+                <SiteServiceModeSelect value={form.serviceMode} onChange={serviceMode => setForm({ ...form, serviceMode })} />
               </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="storeCode">Код магазина</Label>
+              <Input
+                id="storeCode"
+                value={form.storeCode}
+                maxLength={64}
+                placeholder="Например, 1234"
+                onChange={(e) => setForm({ ...form, storeCode: e.target.value })}
+                data-testid="input-site-store-code"
+              />
             </div>
             <div className="space-y-2">
               <Label htmlFor="features">Особенности</Label>

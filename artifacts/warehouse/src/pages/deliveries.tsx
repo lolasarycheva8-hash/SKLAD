@@ -3,6 +3,8 @@ import {
   MobileLogisticianCard,
 } from "@/components/mobile-delivery-cards";
 import { ArchivedDeliveriesPanel } from "@/components/archived-deliveries-panel";
+import { DeliveryMonthSelector } from "@/components/delivery-month-selector";
+import { ScheduleExcelUpdate } from "@/components/schedule-excel-update";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
@@ -17,10 +19,24 @@ import { CorrectedPlanDateCell } from "@/components/corrected-plan-date-cell";
 import { DeliveryCreateForm } from "@/components/delivery-create-form";
 import { ManagerContactCell } from "@/components/manager-contact-cell";
 import { DriverSummarySheet } from "@/components/driver-summary-sheet";
+import {
+  DeliveryBulkEditDialog,
+  matchesBulkDeliveryScope,
+  UNASSIGNED_DRIVER_FILTER,
+  type BulkDeliveryRow,
+} from "@/components/delivery-bulk-edit-dialog";
 import { buildDriverSummary } from "@/lib/driver-summary";
+import { exportDriverProgress } from "@/lib/driver-progress-export";
+import {
+  buildDriverRouteExportRows,
+  buildLogisticianFullExportRows,
+  DRIVER_ROUTE_EXPORT_HEADERS,
+  LOGISTICIAN_FULL_EXPORT_HEADERS,
+} from "@/lib/delivery-export";
 import {
   AdditionalOrderDialog,
 } from "@/components/additional-order-dialog";
+import { AdditionalOrderReviewPanel } from "@/components/additional-order-review-panel";
 import {
   AdditionalOrderItems,
   AdditionalOrderLabel,
@@ -36,15 +52,14 @@ import {
   useDeleteDelivery,
   useRestoreDelivery,
   useListDeliverySiteLookup,
+  useGetDeliveryScheduleImportStatus,
+  getGetDeliveryScheduleImportStatusQueryKey,
+  getListDeliverySiteLookupQueryKey,
   useListDrivers,
-  getListDriversQueryKey,
   useRescheduleDelivery,
   useApproveDeliveryAct,
   updateDeliveriesActualBulk,
   getListDeliveriesQueryKey,
-  getListMyDeliveriesQueryKey,
-  getGetDeliveryDashboardSummaryQueryKey,
-  getGetDashboardSummaryQueryKey,
   getListOrdersQueryKey,
   type Delivery,
 } from "@workspace/api-client-react";
@@ -55,6 +70,7 @@ import {
   downloadTemplate,
   exportRowsToExcel,
 } from "@/lib/excel-import";
+import { getImportDriverOptions } from "@/lib/driver-import";
 import {
   buildDeliveryFactUpdates,
   deliveryFactExportRows,
@@ -96,15 +112,20 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { DeliveryPhotosDialog } from "@/components/delivery-photos-dialog";
+import { DeliveryActFilenameRepairButton } from "@/components/delivery-act-filename-repair";
 import { DeliveryImportReviewDialog } from "@/components/delivery-import-review-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { handleAlreadyDeletedDelivery } from "@/lib/delivery-delete-error";
+import { invalidateDeliveryWorkspaceQueries } from "@/lib/delivery-query-invalidation";
 import { downloadFileResponse } from "@/lib/download-file";
-import { usePermissions } from "@/hooks/use-permissions";
+import { isLogisticianRole, usePermissions } from "@/hooks/use-permissions";
+import { currentMoscowMonth, formatMoscowDate, isCanonicalMonth } from "@/lib/moscow-date";
+import { getDeliveryProgress } from "@/lib/delivery-progress";
+import { DeliveryProgressSummary } from "@/components/delivery-progress-summary";
 import { cn } from "@/lib/utils";
+import { useStoredToggle } from "@/hooks/use-stored-toggle";
 import {
   getPlannedDayTotals,
-  getPlannedDeliveryStatus,
   matchesPlannedDeliveryDay,
 } from "@/lib/planned-delivery-summary";
 import {
@@ -114,6 +135,8 @@ import {
   dispatchDeliveryImportByMode,
   formatMonthLabel,
   getDeliveryCellTone,
+  isDeliveryAwaitingApproval,
+  getDeliverySiteOptions,
   getInitialRescheduleDate,
   getMonthDateBounds,
   getScheduleCellState,
@@ -131,6 +154,7 @@ import {
   Check,
   AlertTriangle,
   Download,
+  Eye,
   FileDown,
   Loader2,
   MessageSquareText,
@@ -138,6 +162,8 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
   Trash2,
   Truck,
   Upload,
@@ -154,17 +180,7 @@ const mobileDateFormat = new Intl.DateTimeFormat("ru-RU", {
   month: "2-digit",
 });
 
-function currentMonthValue() {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Moscow",
-    year: "numeric",
-    month: "2-digit",
-  })
-    .format(new Date())
-    .slice(0, 7);
-}
-
-const TEMPLATE_HEADERS = ["Объект", "Водитель", "Email водителя", "Плановая дата"];
+const TEMPLATE_HEADERS = ["Объект", "Водитель", "Плановая дата"];
 
 const CELL_ORANGE =
   "bg-amber-100/60 dark:bg-amber-900/30 text-amber-900 dark:text-amber-200";
@@ -361,6 +377,52 @@ function FilterSelect({
   );
 }
 
+function DriverFilterSelect({
+  value,
+  onChange,
+  options,
+  testId,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  options: Array<{ value: string; label: string }>;
+  testId?: string;
+}) {
+  const selected = options.find((option) => option.value === value);
+  return (
+    <Select
+      value={value || "all"}
+      onValueChange={(next) => onChange(next === "all" ? "" : next)}
+    >
+      <SelectTrigger
+        className={cn(
+          "h-8 text-xs w-[180px] bg-background",
+          value && "border-primary",
+        )}
+        data-testid={testId}
+      >
+        <div className="truncate">
+          {selected ? (
+            <span className="font-medium text-primary">
+              Водитель: {selected.label}
+            </span>
+          ) : (
+            <span className="text-muted-foreground">Водитель...</span>
+          )}
+        </div>
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="all">Все водители</SelectItem>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 function DateFilter({
   label,
   value,
@@ -397,86 +459,6 @@ function DateFilter({
         data-testid={testId}
       />
     </label>
-  );
-}
-
-function DeliverySummaryBadges({
-  plan,
-  done,
-  closed,
-  failed,
-}: {
-  plan: number;
-  done: number;
-  closed: number;
-  failed: number;
-}) {
-  const formatPercent = (value: number) =>
-    plan > 0
-      ? `${((value / plan) * 100).toLocaleString("ru-RU", {
-          maximumFractionDigits: 1,
-        })}%`
-      : "0%";
-
-  const items = [
-    {
-      key: "plan",
-      label: "План",
-      value: plan,
-      percent: plan > 0 ? "100%" : "0%",
-      className: "border-slate-300 bg-slate-50 text-slate-950",
-      percentClassName: "bg-slate-200 text-slate-950",
-    },
-    {
-      key: "done",
-      label: "Выполнено",
-      value: done,
-      percent: formatPercent(done),
-      className: "border-orange-200 bg-orange-50 text-orange-800",
-      percentClassName: "bg-orange-100 text-orange-900",
-    },
-    {
-      key: "closed",
-      label: "Закрыто",
-      value: closed,
-      percent: formatPercent(closed),
-      className: "border-emerald-200 bg-emerald-50 text-emerald-800",
-      percentClassName: "bg-emerald-100 text-emerald-900",
-    },
-    {
-      key: "failed",
-      label: "Не выполнено",
-      value: failed,
-      percent: formatPercent(failed),
-      className: "border-red-200 bg-red-50 text-red-700",
-      percentClassName: "bg-red-100 text-red-800",
-    },
-  ];
-
-  return (
-    <div className="flex flex-wrap items-center gap-2" aria-label="Итоги доставок">
-      {items.map((item) => (
-        <div
-          key={item.key}
-          className={cn(
-            "flex h-8 items-center gap-2 rounded-md border px-3 text-xs font-bold",
-            item.className,
-          )}
-          data-testid={`delivery-summary-${item.key}`}
-        >
-          <span>{item.label}</span>
-          <span className="font-bold">{item.value} шт.</span>
-          <span
-            className={cn(
-              "rounded px-1.5 py-0.5 font-bold",
-              item.percentClassName,
-            )}
-          >
-            {item.percent}
-          </span>
-        </div>
-      ))}
-    </div>
   );
 }
 
@@ -522,11 +504,14 @@ export default function Deliveries() {
   const [activeTab, setActiveTab] = useState<
     "workspace" | "drivers" | "schedule" | "archived"
   >("workspace");
+  const [topPanelCollapsed, setTopPanelCollapsed] = useStoredToggle(
+    "lexitd.deliveries-top-collapsed",
+  );
   const [month, setMonth] = useState(() => {
     const requestedMonth = initialParams.get("month");
-    return requestedMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth)
+    return requestedMonth && isCanonicalMonth(requestedMonth)
       ? requestedMonth
-      : currentMonthValue();
+      : currentMoscowMonth();
   });
   const resumeImportMode: DeliveryImportMode =
     initialParams.get("importMode") === "add" ? "add" : "replace";
@@ -538,6 +523,8 @@ export default function Deliveries() {
     | "no-deliveries"
     | "undated"
     | "completed"
+    | "closed"
+    | "awaiting-approval"
     | "incomplete"
     | "corrected-plan"
     | OverdueBucketId
@@ -602,6 +589,8 @@ export default function Deliveries() {
   const [additionalOrderTarget, setAdditionalOrderTarget] =
     useState<JoinedDelivery | null>(null);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [bulkDialogOpen, setBulkDialogOpen] = useState(false);
+  const [bulkRows, setBulkRows] = useState<BulkDeliveryRow[]>([]);
 
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -616,15 +605,27 @@ export default function Deliveries() {
     canApproveDeliveryActs,
   } = usePermissions();
   const canEditDeliveries = canEdit("deliveries");
+  const canUploadSchedule = isAdmin || (isLogisticianRole(user?.role) && canEditDeliveries);
+  const { data: scheduleImportStatus, isError: scheduleImportStatusError } =
+    useGetDeliveryScheduleImportStatus({ month }, {
+      query: {
+        queryKey: getGetDeliveryScheduleImportStatusQueryKey({ month }),
+        enabled: canUploadSchedule && !isAdmin,
+        staleTime: 0,
+        refetchInterval: 30_000,
+      },
+    });
+  const scheduleImportBlocked = !isAdmin &&
+    (scheduleImportStatusError || !scheduleImportStatus?.canImport);
   const canViewOrders =
     typeof canView === "function" && canView("orders");
   const canViewArchivedDeliveries = canEditDeliveries;
   const canEditCorrectedPlan =
-    canEditDeliveries && (isAdmin || user?.role === "logistician");
+    canEditDeliveries && (isAdmin || isLogisticianRole(user?.role));
   const canEditLogisticianNote =
-    user?.role === "logistician" && canEditDeliveries;
+    isLogisticianRole(user?.role) && canEditDeliveries;
   const hasSimplifiedMobileDeliveryView =
-    user?.role === "logistician" || user?.role === "manager";
+    isLogisticianRole(user?.role);
 
   function openActsExportDialog() {
     const { min, max } = getMonthDateBounds(month);
@@ -665,9 +666,18 @@ export default function Deliveries() {
   const {
     data: deliveries,
     isLoading: deliveriesLoading,
+    isFetching: deliveriesFetching,
     isError: deliveriesError,
     refetch: refetchDeliveries,
-  } = useListDeliveries({ month, archived: false });
+  } = useListDeliveries(
+    { month, archived: false },
+    {
+      query: {
+        queryKey: getListDeliveriesQueryKey({ month, archived: false }),
+        retry: false,
+      },
+    },
+  );
   const {
     data: archivedDeliveries,
     isLoading: archivedDeliveriesLoading,
@@ -677,13 +687,37 @@ export default function Deliveries() {
     { month, archived: true },
     {
       query: {
-        enabled: canViewArchivedDeliveries,
+        enabled: canViewArchivedDeliveries && activeTab === "archived",
         queryKey: getListDeliveriesQueryKey({ month, archived: true }),
       },
     },
   );
-  const { data: sites } = useListDeliverySiteLookup();
+  const {
+    data: sites,
+    isLoading: sitesLoading,
+    isFetching: sitesFetching,
+    isError: sitesError,
+    refetch: refetchSites,
+  } = useListDeliverySiteLookup({
+    query: {
+      queryKey: getListDeliverySiteLookupQueryKey(),
+      retry: false,
+    },
+  });
   const { data: drivers = [], isLoading: driversLoading, isError: driversError, refetch: refetchDrivers } = useListDrivers();
+  const hasMainData = deliveries !== undefined && sites !== undefined;
+  const mainDataInitialLoading =
+    !hasMainData &&
+    (deliveriesLoading ||
+      deliveriesFetching ||
+      sitesLoading ||
+      sitesFetching);
+  const mainDataUnavailable =
+    !hasMainData && (deliveriesError || sitesError);
+  const mainDataUpdating =
+    hasMainData && (deliveriesFetching || sitesFetching);
+  const mainDataUpdateError =
+    hasMainData && (deliveriesError || sitesError);
 
   const driverSummaryRows = useMemo(
     () => buildDriverSummary(deliveries ?? [], drivers, month),
@@ -713,6 +747,8 @@ export default function Deliveries() {
       if (workspaceStatus === "no-deliveries") return false;
       if (workspaceStatus === "undated" && d.plannedDate) return false;
       if (workspaceStatus === "completed" && !d.actualDate) return false;
+      if (workspaceStatus === "closed" && d.workflowStatus !== "closed") return false;
+      if (workspaceStatus === "awaiting-approval" && !isDeliveryAwaitingApproval(d)) return false;
       if (workspaceStatus === "incomplete" && d.actualDate) return false;
       if (workspaceStatus === "corrected-plan" && !hasCorrectedPlan(d)) return false;
       if (
@@ -746,11 +782,17 @@ export default function Deliveries() {
         return false;
       if (filters.siteName && d.siteName !== filters.siteName) return false;
       if (filters.address && d.siteAddress !== filters.address) return false;
-      if (filters.branch && d.siteBranch !== filters.branch) return false;
+      if (
+        !matchesBulkDeliveryScope(
+          d,
+          filters.branch,
+          filters.driver,
+        )
+      )
+        return false;
       if (filters.manager && d.siteManager !== filters.manager) return false;
       if (filters.deliveryType && d.siteDeliveryType !== filters.deliveryType)
         return false;
-      if (filters.driver && d.driver !== filters.driver) return false;
       if (filters.client && d.siteClient !== filters.client) return false;
       if (
         filters.plannedDate &&
@@ -788,7 +830,7 @@ export default function Deliveries() {
 
     return (sites ?? [])
       .filter((site) => {
-        if (site.isClosed || deliverySiteIds.has(site.id)) return false;
+        if (site.isClosed || site.serviceMode === "additional_only" || deliverySiteIds.has(site.id)) return false;
         if (
           searchValue &&
           ![
@@ -807,14 +849,20 @@ export default function Deliveries() {
           return false;
         if (filters.siteName && site.name !== filters.siteName) return false;
         if (filters.address && site.address !== filters.address) return false;
-        if (filters.branch && site.branch !== filters.branch) return false;
+        if (
+          !matchesBulkDeliveryScope(
+            { siteBranch: site.branch, driverUserId: site.driverUserId },
+            filters.branch,
+            filters.driver,
+          )
+        )
+          return false;
         if (filters.manager && site.manager !== filters.manager) return false;
         if (
           filters.deliveryType &&
           site.deliveryType !== filters.deliveryType
         )
           return false;
-        if (filters.driver && site.driver !== filters.driver) return false;
         if (filters.client && site.client !== filters.client) return false;
         if (filters.plannedDate || filters.correctedPlannedDate || filters.actualDate || filters.lagDays)
           return false;
@@ -876,9 +924,6 @@ export default function Deliveries() {
       deliveryType: Array.from(
         new Set(joinedData.map((d) => d.siteDeliveryType).filter(Boolean))
       ).sort(),
-      driver: Array.from(
-        new Set(joinedData.map((d) => d.driver).filter(Boolean))
-      ).sort(),
       client: Array.from(
         new Set(joinedData.map((d) => d.siteClient).filter(Boolean))
       ).sort(),
@@ -899,24 +944,52 @@ export default function Deliveries() {
     };
   }, [joinedData]);
 
+  const selectedDriverLabel =
+    filters.driver === UNASSIGNED_DRIVER_FILTER
+      ? "Не назначен"
+      : drivers.find((driver) => driver.id === filters.driver)?.name ||
+        drivers.find((driver) => driver.id === filters.driver)?.email ||
+        joinedData.find((delivery) => delivery.driverUserId === filters.driver)
+          ?.driver ||
+        sites?.find((site) => site.driverUserId === filters.driver)?.driver ||
+        "";
+  const driverFilterOptions = useMemo(() => {
+    const labelsById = new Map<string, string>();
+    drivers.forEach((driver) =>
+      labelsById.set(driver.id, driver.name || driver.email),
+    );
+    joinedData.forEach((delivery) => {
+      if (delivery.driverUserId && !labelsById.has(delivery.driverUserId)) {
+        labelsById.set(
+          delivery.driverUserId,
+          delivery.driver || "Водитель без имени",
+        );
+      }
+    });
+    (sites ?? []).forEach((site) => {
+      if (site.driverUserId && !labelsById.has(site.driverUserId)) {
+        labelsById.set(site.driverUserId, site.driver || "Водитель без имени");
+      }
+    });
+    return [
+      { value: UNASSIGNED_DRIVER_FILTER, label: "Не назначен" },
+      ...Array.from(labelsById, ([value, label]) => ({ value, label })).sort(
+        (left, right) => left.label.localeCompare(right.label, "ru"),
+      ),
+    ];
+  }, [drivers, joinedData, sites]);
+  const bulkFilterSelected = Boolean(filters.branch || filters.driver);
+  const bulkSourceRows =
+    activeTab === "schedule" ? scheduleFilteredData : filteredData;
+
+  function openBulkDialog() {
+    if (!bulkFilterSelected) return;
+    setBulkRows([...bulkSourceRows]);
+    setBulkDialogOpen(true);
+  }
+
   const invalidate = () => {
-    queryClient.invalidateQueries({ queryKey: getListDeliveriesQueryKey() });
-    queryClient.invalidateQueries({
-      queryKey: getListDeliveriesQueryKey({ month, archived: false }),
-    });
-    queryClient.invalidateQueries({
-      queryKey: getListDeliveriesQueryKey({ month, archived: true }),
-    });
-    queryClient.invalidateQueries({ queryKey: getListDriversQueryKey() });
-    queryClient.invalidateQueries({
-      queryKey: getGetDeliveryDashboardSummaryQueryKey(),
-    });
-    queryClient.invalidateQueries({
-      queryKey: getGetDashboardSummaryQueryKey(),
-    });
-    queryClient.invalidateQueries({
-      queryKey: getListMyDeliveriesQueryKey(),
-    });
+    invalidateDeliveryWorkspaceQueries(queryClient);
   };
 
   const invalidateAfterAdditionalOrder = () => {
@@ -944,6 +1017,7 @@ export default function Deliveries() {
   const createBulk = useCreateDeliveriesBulk({
     mutation: {
       onSuccess: (created) => {
+        queryClient.invalidateQueries({ queryKey: getGetDeliveryScheduleImportStatusQueryKey() });
         invalidate();
         setGenerateOpen(false);
         toast({
@@ -954,6 +1028,7 @@ export default function Deliveries() {
         });
       },
       onError: (error) => {
+        queryClient.invalidateQueries({ queryKey: getGetDeliveryScheduleImportStatusQueryKey() });
         toast({
           title: "Ошибка",
           description: error.message,
@@ -1133,7 +1208,7 @@ export default function Deliveries() {
         return;
       }
 
-      const rows = await parseExcelFile(file);
+      const rows = await parseExcelFile(file, [...TEMPLATE_HEADERS, "Email водителя"]);
       const { items, skippedRows } = buildDeliveryImportReview(
         rows,
         month,
@@ -1190,7 +1265,7 @@ export default function Deliveries() {
         return;
       }
 
-      const fileRows = await parseExcelFile(file);
+      const fileRows = await parseExcelFile(file, DELIVERY_FACT_HEADERS);
       const { updates, unmatched } = buildDeliveryFactUpdates(
         fileRows,
         deliveries ?? [],
@@ -1226,40 +1301,29 @@ export default function Deliveries() {
     }
   }
 
-  function handleExport() {
-    const rows = sortedData.map((d) => ({
-      Объект: d.siteName,
-      Адрес: d.siteAddress,
-      Куст: d.siteBranch,
-      Менеджер: [d.siteManager, d.siteManagerContact].filter(Boolean).join("\n"),
-      Водитель: d.driver,
-      "Тип поставки": d.siteDeliveryType,
-      "Email водителя": drivers.find((driver) => driver.id === d.driverUserId)?.email ?? "",
-      "Плановая дата": d.plannedDate ? d.plannedDate.slice(0, 10) : "",
-      "ДатаПланКорр": d.correctedPlannedDate?.slice(0, 10) ?? "",
-      "Фактическая дата": d.actualDate ? d.actualDate.slice(0, 10) : "",
-      Отклонение: d.lagDays !== null ? d.lagDays : "",
-      "Примечание логиста": d.logisticianNote ?? "",
-      "Комментарий водителя": d.note ?? "",
-    }));
+  function handleExportDriversSummary() {
+    exportDriverProgress(deliveries ?? [], drivers, month, formatMoscowDate());
+  }
+
+  function handleExportDriverRoute() {
+    const rows = buildDriverRouteExportRows(sortedData);
+    const suffix = filters.plannedDate ? `-${filters.plannedDate}` : "";
     exportRowsToExcel(
       rows,
-      [
-        "Объект",
-        "Адрес",
-        "Куст",
-        "Менеджер",
-        "Водитель",
-        "Тип поставки",
-        "Email водителя",
-        "Плановая дата",
-        "ДатаПланКорр",
-        "Фактическая дата",
-        "Отклонение",
-        "Примечание логиста",
-        "Комментарий водителя",
-      ],
-      "рабочее-место-логиста.xlsx"
+      DRIVER_ROUTE_EXPORT_HEADERS,
+      `маршрут-для-водителя${suffix}.xlsx`,
+    );
+  }
+
+  function handleExportLogisticianFull() {
+    const driverEmailById = new Map(
+      drivers.map((driver) => [driver.id, driver.email ?? ""]),
+    );
+    const rows = buildLogisticianFullExportRows(sortedData, driverEmailById);
+    exportRowsToExcel(
+      rows,
+      LOGISTICIAN_FULL_EXPORT_HEADERS,
+      "рабочее-место-логиста.xlsx",
     );
   }
 
@@ -1397,28 +1461,20 @@ export default function Deliveries() {
     [joinedData],
   );
 
-  const deliverySummary = useMemo(() => {
-    let plan = 0;
-    let done = 0;
-    let closed = 0;
-    let failed = 0;
-
-    for (const delivery of filteredData) {
-      const status = getPlannedDeliveryStatus(delivery);
-      if (!status) continue;
-      plan++;
-
-      if (status === "failed") {
-        failed++;
-      } else if (status === "closed") {
-        closed++;
-      } else {
-        done++;
-      }
-    }
-
-    return { plan, done, closed, failed };
-  }, [filteredData]);
+  const [summaryToday, setSummaryToday] = useState(formatMoscowDate);
+  useEffect(() => {
+    const refreshDay = () => setSummaryToday(formatMoscowDate());
+    const timer = window.setInterval(refreshDay, 60_000);
+    window.addEventListener("focus", refreshDay);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshDay);
+    };
+  }, []);
+  const deliverySummary = useMemo(
+    () => getDeliveryProgress(joinedData, month, summaryToday),
+    [joinedData, month, summaryToday],
+  );
 
   function showUndatedDeliveries() {
     setActiveTab("workspace");
@@ -1471,6 +1527,17 @@ export default function Deliveries() {
 
   useEffect(() => {
     setScheduleDayFilter(null);
+    // Row actions belong to the month in which they were opened. Do not leave
+    // an old-month command available while the next month's query is pending.
+    setDeleteTarget(null);
+    setPhotosDelivery(null);
+    setRescheduleDeliveryTarget(null);
+    setDriverChangeTarget(null);
+    setLogisticianNoteTarget(null);
+    setDriverCommentTarget(null);
+    setAdditionalOrderTarget(null);
+    setBulkDialogOpen(false);
+    setBulkRows([]);
   }, [month]);
 
   useEffect(() => {
@@ -1509,8 +1576,15 @@ export default function Deliveries() {
     });
   }, [filteredData, month, daysInMonth]);
 
+  const activeFilterCount =
+    Object.values(filters).filter(Boolean).length + (workspaceStatus ? 1 : 0);
+  const isListTab = activeTab === "workspace" || activeTab === "schedule";
+  const compactTop = topPanelCollapsed && isListTab;
+  const activeTabLabel =
+    activeTab === "schedule" ? "График доставок" : "Логистика";
+
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] space-y-4">
+    <div className="flex flex-col h-[calc(100vh-4rem)] gap-2">
       {isAdmin && showResumeImportHint && (
         <div
           className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"
@@ -1537,15 +1611,42 @@ export default function Deliveries() {
           </Button>
         </div>
       )}
+      {compactTop && (
+        <div
+          className="flex shrink-0 flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2 py-1 text-xs"
+          data-testid="deliveries-compact-top"
+        >
+          <span className="font-bold text-foreground">Доставки</span>
+          <span className="text-muted-foreground">
+            {formatMonthLabel(month)} · {activeTabLabel}
+          </span>
+          {activeTab === "workspace" && activeFilterCount > 0 && (
+            <Badge variant="secondary" data-testid="badge-compact-active-filters">
+              Фильтры: {activeFilterCount}
+            </Badge>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="ml-auto h-7 px-2 text-xs"
+            onClick={() => setTopPanelCollapsed(false)}
+            aria-expanded={false}
+            data-testid="button-expand-deliveries-top"
+          >
+            <ChevronDown className="mr-1 h-4 w-4" />
+            Показать панель
+          </Button>
+        </div>
+      )}
       {/* Header */}
-      <div className="flex items-center justify-between shrink-0">
+      <div className={cn("flex shrink-0 flex-wrap items-center gap-1.5 [&_button]:h-8 [&_select]:h-8 [&_input]:h-8 [&>button]:px-2 [&>button]:text-xs [&>button>svg]:mr-1", compactTop && "hidden")}>
         <h1
-          className="text-2xl font-bold text-foreground"
+          className="mr-2 shrink-0 text-xl font-bold text-foreground"
           data-testid="text-page-title"
         >
           Доставки
         </h1>
-        <div className="flex items-center gap-2 flex-wrap justify-end">
           {activeTab !== "archived" && undatedCount > 0 && (
             <Button
               type="button"
@@ -1566,21 +1667,9 @@ export default function Deliveries() {
               </Badge>
             </Button>
           )}
-          <label className="relative flex h-9 min-w-[150px] cursor-pointer items-center rounded-md border bg-card px-3 text-sm font-medium shadow-sm focus-within:ring-1 focus-within:ring-primary">
-            <span>{formatMonthLabel(month)}</span>
-            <input
-              type="month"
-              value={month}
-              onChange={(e) => {
-                if (e.target.value) setMonth(e.target.value);
-              }}
-              className="absolute inset-0 cursor-pointer opacity-0"
-              aria-label="Выбрать месяц"
-              data-testid="input-month-selector"
-            />
-          </label>
+          <DeliveryMonthSelector value={month} onChange={setMonth} />
 
-          {isAdmin && (
+          {canUploadSchedule && (
             <input
               ref={fileInputRef}
               type="file"
@@ -1600,29 +1689,42 @@ export default function Deliveries() {
               data-testid="input-import-delivery-facts"
             />
           )}
-          {isAdmin && (
+          {(isAdmin || isLogisticianRole(user?.role)) && (
             <Button
               variant="outline"
               size="sm"
               className="h-9"
-              onClick={() =>
-                downloadTemplate(
-                  TEMPLATE_HEADERS,
-                  "шаблон-график-доставок.xlsx",
-                  [{
-                    name: "Справочник водителей",
-                    headers: ["Водитель", "Email"],
-                    rows: drivers.map((driver) => ({
-                      Водитель: driver.name || driver.email,
-                      Email: driver.email,
-                    })),
-                  }],
-                )
-              }
+              disabled={!sites || sitesLoading || sitesFetching || sitesError || driversLoading || driversError || drivers.length === 0 || sites.length === 0}
+              onClick={() => {
+                if (!sites || sitesLoading || sitesFetching || sitesError || driversLoading || driversError || !drivers.length || !sites.length) return;
+                try {
+                  downloadTemplate(TEMPLATE_HEADERS, "шаблон-график-доставок.xlsx", [
+                    {
+                      name: "Справочник объектов",
+                      headers: ["Объект"],
+                      rows: getDeliverySiteOptions(sites).map((site) => ({ Объект: site.label })),
+                      dropdownForHeader: "Объект",
+                      dropdownError: "Выберите объект из выпадающего списка.",
+                      allowBlank: false,
+                      hidden: true,
+                    },
+                    {
+                      name: "Справочник водителей",
+                      headers: ["Водитель"],
+                      rows: getImportDriverOptions(drivers).map((driver) => ({ Водитель: driver.label })),
+                      dropdownForHeader: "Водитель",
+                      dropdownError: "Выберите водителя из выпадающего списка.",
+                      hidden: true,
+                    },
+                  ]);
+                } catch (error) {
+                  toast({ title: "Не удалось скачать шаблон", description: error instanceof Error ? error.message : String(error), variant: "destructive" });
+                }
+              }}
               data-testid="button-download-template"
             >
               <FileDown className="h-4 w-4 mr-2" />
-              Шаблон
+              Выгрузить шаблон
             </Button>
           )}
           {isAdmin && (
@@ -1649,7 +1751,7 @@ export default function Deliveries() {
               Загрузить заново
             </Button>
           )}
-          {isAdmin && (
+          {canUploadSchedule && (
             <Button
               variant="outline"
               size="sm"
@@ -1658,23 +1760,61 @@ export default function Deliveries() {
                 setImportMode("add");
                 fileInputRef.current?.click();
               }}
-              disabled={createBulk.isPending}
+              disabled={createBulk.isPending || scheduleImportBlocked}
+              title={!isAdmin ? (
+                scheduleImportStatusError ? "Не удалось проверить доступность загрузки"
+                  : scheduleImportStatus?.imported ? "График уже загружен. Повторная загрузка доступна администратору."
+                    : "Одна успешная загрузка на месяц графика для всех логистов"
+              ) : undefined}
               data-testid="button-add-deliveries-from-file"
             >
               <Upload className="h-4 w-4 mr-2" />
-              Добавить из файла
+              {isAdmin ? "Добавить из файла" : scheduleImportStatus?.imported ? "График уже загружен" : "Загрузить график"}
             </Button>
           )}
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-9"
-            onClick={handleExport}
-            data-testid="button-export-deliveries"
-          >
-            <Download className="h-4 w-4 mr-2" />
-            Выгрузить
-          </Button>
+          {isAdmin && <ScheduleExcelUpdate month={month} />}
+          {activeTab === "drivers" ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9"
+              onClick={handleExportDriversSummary}
+              disabled={deliveriesLoading || deliveriesFetching || driversLoading || deliveriesError || driversError || deliveries === undefined}
+              data-testid="button-export-deliveries"
+            >
+              <Download className="h-4 w-4 mr-2" />
+              Сводка водителей в Excel
+            </Button>
+          ) : (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-9"
+                  data-testid="button-export-deliveries"
+                >
+                  <Download className="h-4 w-4 mr-2" />
+                  Выгрузить
+                  <ChevronDown className="h-3.5 w-3.5 ml-1.5 opacity-70" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  onClick={handleExportDriverRoute}
+                  data-testid="menu-export-driver-route"
+                >
+                  Маршрут для водителя
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={handleExportLogisticianFull}
+                  data-testid="menu-export-logistician-full"
+                >
+                  Полный отчёт логиста
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {canApproveDeliveryActs && (
             <Button
               variant="outline"
@@ -1687,6 +1827,7 @@ export default function Deliveries() {
               Выгрузить акты за период
             </Button>
           )}
+          {isAdmin && <DeliveryActFilenameRepairButton />}
           {isAdmin && (
             <Button
               variant="outline"
@@ -1748,11 +1889,10 @@ export default function Deliveries() {
               Добавить доставку
             </Button>
           )}
-        </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex flex-wrap gap-2 border-b shrink-0 md:gap-4">
+      <div className={cn("flex flex-wrap gap-1 border-b shrink-0 md:gap-2 [&>button]:px-3 [&>button]:py-1.5", compactTop && "hidden")}>
         <button
           className={cn(
             "px-4 py-2 border-b-2 font-medium transition-colors outline-none",
@@ -1803,11 +1943,92 @@ export default function Deliveries() {
             Удалённые доставки
           </button>
         )}
+        {isListTab && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="ml-auto h-8 self-center px-2 text-xs text-muted-foreground"
+            onClick={() => setTopPanelCollapsed(true)}
+            aria-expanded={true}
+            data-testid="button-collapse-deliveries-top"
+          >
+            <ChevronUp className="mr-1 h-4 w-4" />
+            Свернуть панель
+          </Button>
+        )}
       </div>
 
-      {activeTab !== "drivers" && activeTab !== "archived" && (
-        <DeliverySummaryBadges {...deliverySummary} />
+      {activeTab !== "drivers" &&
+        activeTab !== "archived" &&
+        hasMainData &&
+        !compactTop && (
+        <DeliveryProgressSummary summary={deliverySummary} />
       )}
+
+      {(activeTab === "workspace" || activeTab === "schedule") &&
+        mainDataInitialLoading &&
+        !mainDataUnavailable && (
+          <div
+            role="status"
+            className="flex flex-1 items-center justify-center rounded-md border bg-background p-6 text-sm text-muted-foreground"
+            data-testid="deliveries-main-loading"
+          >
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            Загружаем доставки…
+          </div>
+        )}
+
+      {(activeTab === "workspace" || activeTab === "schedule") &&
+        mainDataUnavailable && (
+          <div
+            role="alert"
+            className="rounded-md border border-destructive/30 bg-destructive/5 p-6 text-center"
+            data-testid="deliveries-main-error"
+          >
+            <p className="font-medium">Не удалось загрузить доставки</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Проверьте соединение и повторите попытку.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              className="mt-4"
+              onClick={() => {
+                void refetchDeliveries();
+                void refetchSites();
+              }}
+              data-testid="button-retry-deliveries-main"
+            >
+              Повторить
+            </Button>
+          </div>
+        )}
+
+      {(activeTab === "workspace" || activeTab === "schedule") &&
+        mainDataUpdating && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground"
+            data-testid="deliveries-main-updating"
+          >
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            Обновляем данные…
+          </div>
+        )}
+
+      {(activeTab === "workspace" || activeTab === "schedule") &&
+        mainDataUpdateError &&
+        !mainDataUpdating && (
+          <div
+            role="alert"
+            className="shrink-0 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950"
+            data-testid="deliveries-main-stale-warning"
+          >
+            Не удалось обновить данные. Показана последняя загруженная версия.
+          </div>
+        )}
 
       {activeTab === "drivers" && (
         <DriverSummarySheet
@@ -1841,14 +2062,15 @@ export default function Deliveries() {
       )}
 
       {/* Workspace Tab */}
-      {activeTab === "workspace" && (
+      {activeTab === "workspace" &&
+        hasMainData && (
         <div className="flex-1 flex w-full min-w-0 flex-col min-h-0">
           {hasSimplifiedMobileDeliveryView && (
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="mb-2 h-9 w-full justify-between md:hidden"
+              className={cn("mb-2 h-9 w-full justify-between md:hidden", compactTop && "!hidden")}
               onClick={() => setMobileFiltersOpen((open) => !open)}
               aria-expanded={mobileFiltersOpen}
               data-testid="button-toggle-mobile-delivery-filters"
@@ -1869,6 +2091,7 @@ export default function Deliveries() {
               hasSimplifiedMobileDeliveryView &&
                 !mobileFiltersOpen &&
                 "hidden md:flex",
+              compactTop && "!hidden",
             )}
           >
             <Button
@@ -1906,6 +2129,48 @@ export default function Deliveries() {
               data-testid="button-filter-completed"
             >
               Выполнено
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className={cn(
+                "h-8 border-emerald-400 bg-emerald-100 text-emerald-900 hover:bg-emerald-200",
+                workspaceStatus === "closed" &&
+                  "bg-emerald-600 text-white hover:bg-emerald-700",
+              )}
+              onClick={() =>
+                setWorkspaceStatus((status) =>
+                  status === "closed" ? null : "closed",
+                )
+              }
+              aria-pressed={workspaceStatus === "closed"}
+              data-testid="button-filter-closed"
+            >
+              Закрыто
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className={cn(
+                "h-8 border-blue-600 bg-blue-600 text-white hover:bg-blue-700 hover:text-white",
+                workspaceStatus === "awaiting-approval" &&
+                  "border-blue-800 bg-blue-800 text-white hover:bg-blue-900",
+              )}
+              onClick={() => {
+                if (workspaceStatus !== "awaiting-approval") {
+                  setSortConfig({ field: "actualDate", dir: "asc" });
+                }
+                setWorkspaceStatus((status) =>
+                  status === "awaiting-approval" ? null : "awaiting-approval",
+                );
+              }}
+              aria-pressed={workspaceStatus === "awaiting-approval"}
+              title="Доставки с загруженными, но ещё не подтверждёнными актами"
+              data-testid="button-filter-awaiting-approval"
+            >
+              Проверить акты
             </Button>
             <Button
               type="button"
@@ -2013,11 +2278,10 @@ export default function Deliveries() {
               options={filterOptions.deliveryType}
               testId="filter-deliveryType"
             />
-            <FilterSelect
-              label="Водитель"
+            <DriverFilterSelect
               value={filters.driver}
               onChange={(v) => setFilters((f) => ({ ...f, driver: v }))}
-              options={filterOptions.driver}
+              options={driverFilterOptions}
               testId="filter-driver"
             />
             <DateFilter
@@ -2047,6 +2311,26 @@ export default function Deliveries() {
               options={filterOptions.lagDays}
               testId="filter-lagDays"
             />
+            {canEditDeliveries && (
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8"
+                  disabled={!bulkFilterSelected}
+                  onClick={openBulkDialog}
+                  data-testid="button-bulk-edit-deliveries"
+                >
+                  Массово изменить
+                </Button>
+                {!bulkFilterSelected && (
+                  <span className="max-w-[260px] text-xs text-muted-foreground">
+                    Для массового изменения выберите куст или водителя.
+                  </span>
+                )}
+              </div>
+            )}
             {Object.values(filters).some(Boolean) && (
               <Button
                 variant="ghost"
@@ -2093,7 +2377,7 @@ export default function Deliveries() {
 
           {hasSimplifiedMobileDeliveryView && (
             <div className="md:hidden flex flex-col flex-1 min-h-0">
-              {user?.role === "logistician" && canEditDeliveries ? (
+              {isLogisticianRole(user?.role) && canEditDeliveries ? (
                 <div className="flex-1 overflow-y-auto px-1 py-1 min-h-0">
                   {visibleSortedData.length === 0 && visibleSitesWithoutDeliveries.length === 0 && (
                     <p className="p-6 text-center text-muted-foreground">Нет данных для отображения</p>
@@ -2277,7 +2561,7 @@ export default function Deliveries() {
                         >
                           {d.siteName}
                         </Link>
-                        {(d.hasAdditionalOrders || isAdditionalDelivery(d)) && (
+                        {isAdditionalDelivery(d) && (
                           <div className="mt-1 flex flex-col items-start gap-1">
                             <AdditionalOrderLabel
                               delivery={d}
@@ -2286,6 +2570,10 @@ export default function Deliveries() {
                             <AdditionalOrderItems
                               items={d.additionalOrderItems}
                               compact
+                            />
+                            <AdditionalOrderReviewPanel
+                              delivery={d}
+                              canReview={canEditDeliveries}
                             />
                           </div>
                         )}
@@ -2390,7 +2678,7 @@ export default function Deliveries() {
                             onChange={(val) => handleActualDateChange(d, val)}
                             disabled={!canEditDeliveries}
                           />
-                          {d.actualDate && (
+                          {(d.actualDate || d.photosCount > 0) && (
                             <Button
                               variant="outline"
                               size="sm"
@@ -2400,10 +2688,12 @@ export default function Deliveries() {
                                   "border-emerald-500 text-emerald-700 hover:bg-emerald-50"
                               )}
                               onClick={() => openDeliveryPhotos(d)}
+                              title={d.photosCount > 0 ? `Просмотр актов (${d.photosCount})` : "Загрузить акт"}
+                              aria-label={d.photosCount > 0 ? `Просмотр актов (${d.photosCount})` : "Загрузить акт"}
                               data-testid={`btn-acts-${d.id}`}
                             >
                               {d.photosCount > 0
-                                ? `Акты (${d.photosCount})`
+                                ? <Eye className="h-4 w-4" aria-hidden="true" />
                                 : "Загрузить"}
                             </Button>
                           )}
@@ -2599,7 +2889,8 @@ export default function Deliveries() {
       )}
 
       {/* Schedule Tab */}
-      {activeTab === "schedule" && (
+      {activeTab === "schedule" &&
+        hasMainData && (
         <div className="flex-1 flex flex-col min-h-0 min-w-0">
           <div className="flex flex-wrap items-center gap-2 mb-3 bg-muted/30 p-2 rounded-md border shrink-0">
             <div className="relative w-[220px]">
@@ -2622,10 +2913,15 @@ export default function Deliveries() {
               options={filterOptions.siteName}
             />
             <FilterSelect
-              label="Водитель"
+              label="Куст"
+              value={filters.branch}
+              onChange={(v) => setFilters((f) => ({ ...f, branch: v }))}
+              options={filterOptions.branch}
+            />
+            <DriverFilterSelect
               value={filters.driver}
               onChange={(v) => setFilters((f) => ({ ...f, driver: v }))}
-              options={filterOptions.driver}
+              options={driverFilterOptions}
             />
             <FilterSelect
               label="Клиент"
@@ -2633,7 +2929,28 @@ export default function Deliveries() {
               onChange={(v) => setFilters((f) => ({ ...f, client: v }))}
               options={filterOptions.client}
             />
+            {canEditDeliveries && (
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8"
+                  disabled={!bulkFilterSelected}
+                  onClick={openBulkDialog}
+                  data-testid="button-bulk-edit-deliveries-schedule"
+                >
+                  Массово изменить
+                </Button>
+                {!bulkFilterSelected && (
+                  <span className="max-w-[260px] text-xs text-muted-foreground">
+                    Выберите куст или водителя.
+                  </span>
+                )}
+              </div>
+            )}
             {(filters.siteName ||
+              filters.branch ||
               filters.driver ||
               filters.client ||
               scheduleDayFilter) && (
@@ -2645,6 +2962,7 @@ export default function Deliveries() {
                   setFilters({
                     ...filters,
                     siteName: "",
+                    branch: "",
                     driver: "",
                     client: "",
                   });
@@ -2948,7 +3266,7 @@ export default function Deliveries() {
             invalidateAfterAdditionalOrder();
             setAdditionalOrderTarget(null);
             toast({
-              title: "Дополнительный заказ создан",
+              title: "Доставка создана",
               description: `Доставка ${result.deliveryId.slice(0, 8)} добавлена в график.`,
             });
           }}
@@ -3086,7 +3404,7 @@ export default function Deliveries() {
         review={pendingImportReview}
         mode={importMode}
         onCancel={() => setPendingImportReview(null)}
-        onAddMissingSites={() => {
+        onAddMissingSites={(names) => {
           setPendingImportReview(null);
           const params = new URLSearchParams({
             add: "1",
@@ -3094,6 +3412,7 @@ export default function Deliveries() {
             month,
             importMode,
           });
+          names.forEach((name) => params.append("missingSite", name));
           setLocation(`/sites?${params.toString()}`);
         }}
         onConfirm={(items, confirmedMode) => {
@@ -3300,6 +3619,26 @@ export default function Deliveries() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <DeliveryBulkEditDialog
+        open={bulkDialogOpen}
+        onOpenChange={setBulkDialogOpen}
+        rows={bulkRows}
+        drivers={drivers}
+        monthLabel={formatMonthLabel(month)}
+        monthMin={getMonthDateBounds(month).min}
+        monthMax={getMonthDateBounds(month).max}
+        branchLabel={filters.branch || undefined}
+        driverLabel={selectedDriverLabel || undefined}
+        onSuccess={(updated) => {
+          invalidate();
+          toast({
+            title: `Изменено доставок: ${updated}`,
+            description:
+              "Закрепление водителя за объектами осталось без изменений.",
+          });
+        }}
+      />
     </div>
   );
 }

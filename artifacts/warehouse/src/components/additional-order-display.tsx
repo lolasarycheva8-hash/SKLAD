@@ -8,6 +8,15 @@ export type AdditionalOrderDisplayItem = {
   unit: string;
 };
 
+export function standardDeliveryLabel(deliveryType?: string | null): string | null {
+  switch (deliveryType?.trim().toLocaleLowerCase("ru")) {
+    case "закрытие": return "ВЫВОЗ";
+    case "открывашка": return "ОТКРЫВАШКА";
+    case "отмывка": return "ОТМЫВКА";
+    default: return null;
+  }
+}
+
 export function isAdditionalDelivery(delivery: {
   parentDeliveryId?: string | null;
   orderId?: string | null;
@@ -27,16 +36,20 @@ export function AdditionalOrderLabel({
     orderId?: string | null;
     parentDeliveryId?: string | null;
     hasAdditionalOrders?: boolean;
+    deliveryType?: string | null;
   };
   canViewOrders?: boolean;
 }) {
+  const serviceLabel = standardDeliveryLabel(delivery.deliveryType);
+  if (!serviceLabel && !isAdditionalDelivery(delivery)) return null;
+
   const label = (
     <Badge
       variant="secondary"
       className="w-fit border-amber-300 bg-amber-100 px-1.5 py-0 text-[10px] font-bold text-amber-900"
       data-testid="badge-additional-order"
     >
-      ДОП.ЗАКАЗ
+      {serviceLabel ?? (delivery.deliveryType?.trim().toLocaleUpperCase("ru") || "ДОП.ЗАКАЗ")}
     </Badge>
   );
 

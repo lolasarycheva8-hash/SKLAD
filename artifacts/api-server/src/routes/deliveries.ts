@@ -23,6 +23,7 @@ import {
   ordersTable,
   orderItemsTable,
   productsTable,
+  deliveryScheduleImportsTable,
 } from "@workspace/db";
 import {
   ListDeliveriesQueryParams,
@@ -30,6 +31,7 @@ import {
   CreateDeliveriesBulkBody,
   ReplaceDeliveriesBulkBody,
   UpdateDeliveriesActualBulkBody,
+  UpdateDeliveriesBulkBody,
   UpdateDeliveryParams,
   UpdateDeliveryBody,
   DeleteDeliveryParams,
@@ -38,6 +40,7 @@ import {
   CreateDeliveriesBulkResponse,
   ReplaceDeliveriesBulkResponse,
   UpdateDeliveriesActualBulkResponse,
+  UpdateDeliveriesBulkResponse,
   UpdateDeliveryResponse,
   RescheduleDeliveryParams,
   RescheduleDeliveryBody,
@@ -51,19 +54,28 @@ import {
   AddDeliveryPhotoParams,
   AddDeliveryPhotoBody,
   AddDeliveryPhotoResponse,
+  RepairDeliveryActFilenamesResponse,
+  UpdateDeliveryPhotoCaptionParams,
+  UpdateDeliveryPhotoCaptionBody,
+  UpdateDeliveryPhotoCaptionResponse,
   DeleteDeliveryPhotoParams,
   ListDeliverySiteLookupResponse,
   ListDeliveryTypeLookupResponse,
   CreateAdditionalDeliveryOrderParams,
   CreateAdditionalDeliveryOrderBody,
   CreateAdditionalDeliveryOrderResponse,
+  ReviewAdditionalOrderParams,
+  ReviewAdditionalOrderBody,
+  ReviewAdditionalOrderResponse,
 } from "@workspace/api-zod";
 import {
   toDeliveryDto,
   monthRange,
   photosCountMap,
   deliveryDtoEnrichmentMap,
+  todayLocalISO,
 } from "../lib/deliveries";
+import { lockAssignableAdditionalOrderDelivery } from "../lib/additional-order-delivery";
 import { isPostgresConstraintError } from "../lib/postgres-errors";
 import {
   requireAdmin,
@@ -81,6 +93,10 @@ import {
   isDateInPlannedMonth,
   isDeliveryActAlreadyAttached,
   isUploadObjectPath,
+  deliveryActExtensionFromBytes,
+  deliveryActExtensionFromMimeType,
+  deliveryActHasKnownExtension,
+  ensureDeliveryActFileNameExtension,
 } from "../lib/delivery-acts";
 import {
   MAX_DELIVERY_ACT_FILES,
@@ -91,12 +107,18 @@ import {
   type DeliveryActArchiveItem,
 } from "../lib/delivery-act-download";
 import { findInvalidDriverUserIds } from "../lib/drivers";
+import { isDriverUser, isLogisticianRole } from "../lib/user-roles";
+import { INVALID_MONTH_MESSAGE, isValidMonth } from "../lib/calendar-month";
 import { acquireDeliveryUploadLock } from "../lib/delivery-upload-lock";
 import { createStorageFailureLogFields } from "../lib/storage-log-sanitizer";
+import { deliveryHasFrozenOrder, BILLED_ORDER_ERROR } from "../lib/order-billing";
+import { BillingError } from "../lib/order-summaries";
+import { lockScheduleImportMonths, recordScheduleImport, ScheduleImportConflict } from "../lib/delivery-schedule-import";
 
 const router: IRouter = Router();
 const canEditDeliveries = requirePermission("deliveries");
 const objectStorageService = new ObjectStorageService();
+class EmptyScheduleImport extends Error {}
 
 function canViewArchivedDeliveries(
   req: Parameters<typeof canEditDeliveries>[0],
@@ -161,9 +183,38 @@ async function sendActsArchive(
   req.once("aborted", abort);
   res.once("close", abort);
   try {
+    const archiveItems = await Promise.all(
+      items.map(async (item) => {
+        if (
+          deliveryActHasKnownExtension(item.fileName) ||
+          deliveryActExtensionFromMimeType(item.mimeType)
+        ) {
+          return item;
+        }
+        try {
+          const objectFile = await objectStorageService.getObjectEntityFile(
+            item.objectPath,
+          );
+          const [metadata] = await objectFile.getMetadata();
+          const mimeType = String(metadata.contentType ?? "");
+          let extension = deliveryActExtensionFromMimeType(mimeType);
+          if (!extension) {
+            const [bytes] = await objectFile.download({ start: 0, end: 7 });
+            extension = deliveryActExtensionFromBytes(bytes);
+          }
+          return {
+            ...item,
+            fileName: extension ? `${item.fileName}${extension}` : item.fileName,
+            mimeType: mimeType || item.mimeType,
+          };
+        } catch {
+          return item;
+        }
+      }),
+    );
     res.set(zipDownloadHeaders(fileName));
     await streamDeliveryActsZip(
-      items,
+      archiveItems,
       res,
       async (item, signal) => {
         if (signal.aborted)
@@ -235,6 +286,93 @@ async function preflightActs(
   }
 }
 
+router.post(
+  "/deliveries/acts/repair-filenames",
+  requireAdmin,
+  async (req, res): Promise<void> => {
+    try {
+      const photos = await db
+        .select({
+          id: deliveryPhotosTable.id,
+          objectPath: deliveryPhotosTable.objectPath,
+          fileName: deliveryPhotosTable.fileName,
+          mimeType: deliveryPhotosTable.mimeType,
+        })
+        .from(deliveryPhotosTable)
+        .where(isNull(deliveryPhotosTable.deletionPendingAt));
+
+      let repairedCount = 0;
+      let unresolvedCount = 0;
+      const examples: Array<{ before: string; after: string }> = [];
+
+      for (const photo of photos) {
+        if (deliveryActHasKnownExtension(photo.fileName)) continue;
+
+        let extension = deliveryActExtensionFromMimeType(photo.mimeType);
+        if (!extension) {
+          try {
+            const objectFile = await objectStorageService.getObjectEntityFile(
+              photo.objectPath,
+            );
+            const [metadata] = await objectFile.getMetadata();
+            const storedContentType = String(metadata.contentType ?? "");
+            extension = deliveryActExtensionFromMimeType(storedContentType);
+            if (!extension) {
+              const [bytes] = await objectFile.download({ start: 0, end: 7 });
+              extension = deliveryActExtensionFromBytes(bytes);
+            }
+          } catch {
+            // An inaccessible or unrecognized object is left unchanged and
+            // reported to the administrator; no file bytes are modified.
+          }
+        }
+
+        if (!extension) {
+          unresolvedCount += 1;
+          continue;
+        }
+
+        const nextFileName = `${photo.fileName}${extension}`;
+        if (nextFileName === photo.fileName) continue;
+
+        const [updated] = await db
+          .update(deliveryPhotosTable)
+          .set({ fileName: nextFileName })
+          .where(
+            and(
+              eq(deliveryPhotosTable.id, photo.id),
+              eq(deliveryPhotosTable.fileName, photo.fileName),
+              eq(deliveryPhotosTable.objectPath, photo.objectPath),
+              isNull(deliveryPhotosTable.deletionPendingAt),
+            ),
+          )
+          .returning({ id: deliveryPhotosTable.id });
+
+        if (updated) {
+          repairedCount += 1;
+          if (examples.length < 5) {
+            examples.push({ before: photo.fileName, after: nextFileName });
+          }
+        }
+      }
+
+      res.json(
+        RepairDeliveryActFilenamesResponse.parse({
+          repairedCount,
+          unresolvedCount,
+          examples,
+        }),
+      );
+    } catch (error) {
+      req.log.error(
+        { operation: "repair-delivery-act-filenames", errorName: error instanceof Error ? error.name : "UnknownError" },
+        "Failed to repair delivery act filenames",
+      );
+      res.status(500).json({ error: "Не удалось исправить имена актов" });
+    }
+  },
+);
+
 router.get("/deliveries/acts/download", async (req, res): Promise<void> => {
   if (!canApproveDeliveryActs(req.appUser)) {
     sendArchiveError(req, res, 403, "Нет прав выгружать акты за период");
@@ -249,6 +387,7 @@ router.get("/deliveries/acts/download", async (req, res): Promise<void> => {
     .select({
       objectPath: deliveryPhotosTable.objectPath,
       fileName: deliveryPhotosTable.fileName,
+      mimeType: deliveryPhotosTable.mimeType,
       actualDate: deliveriesTable.actualDate,
       siteName: sitesTable.name,
     })
@@ -345,6 +484,7 @@ router.get("/deliveries/:id/acts/download", async (req, res): Promise<void> => {
     .select({
       objectPath: deliveryPhotosTable.objectPath,
       fileName: deliveryPhotosTable.fileName,
+      mimeType: deliveryPhotosTable.mimeType,
     })
     .from(deliveryPhotosTable)
     .where(
@@ -400,6 +540,7 @@ router.get(
         manager: sitesTable.manager,
         managerContact: sitesTable.managerContact,
         deliveryType: sitesTable.deliveryType,
+        serviceMode: sitesTable.serviceMode,
         features: sitesTable.features,
         client: sitesTable.client,
         driverUserId: sitesTable.driverUserId,
@@ -431,6 +572,7 @@ router.get(
           manager: row.manager ?? "",
           managerContact: row.managerContact ?? "",
           deliveryType: row.deliveryType ?? "",
+          serviceMode: row.serviceMode ?? (/^доп[.\s]*заказ/i.test(row.deliveryType.trim()) ? "additional_only" : "monthly"),
           features: row.features ?? "",
           client: row.client ?? "",
           driver: row.driverUserId
@@ -652,6 +794,22 @@ router.get(
   "/deliveries",
   requireSectionAccess("deliveries"),
   async (req, res): Promise<void> => {
+    if (req.query.month !== undefined && !isValidMonth(req.query.month)) {
+      res.status(400).json({ error: INVALID_MONTH_MESSAGE });
+      return;
+    }
+    for (const field of ["dateFrom", "dateTo"] as const) {
+      const value = req.query[field];
+      if (
+        value !== undefined &&
+        (typeof value !== "string" || !isRealIsoDate(value))
+      ) {
+        res.status(400).json({
+          error: `Дата ${field} должна быть корректной календарной датой в формате YYYY-MM-DD`,
+        });
+        return;
+      }
+    }
     const query = ListDeliveriesQueryParams.safeParse(req.query);
     if (!query.success) {
       res.status(400).json({ error: query.error.message });
@@ -915,6 +1073,13 @@ router.post(
     let outcome;
     try {
       outcome = await db.transaction(async (tx) => {
+      // Serialize retries by request ID before checking for an existing child.
+      // The unique delivery ID prevents duplicates; this lock also lets a
+      // concurrent retry observe and return the committed result instead of
+      // surfacing a transient primary-key error.
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${parsed.data.requestId}, 0))`,
+      );
       const [client] = await tx
         .select({ id: clientsTable.id })
         .from(clientsTable)
@@ -965,6 +1130,10 @@ router.post(
       }
 
       const deliveryType = parsed.data.deliveryType.trim();
+      const standardService = ["закрытие", "открывашка", "отмывка"].includes(deliveryType.toLocaleLowerCase("ru"));
+      if (standardService ? parsed.data.items.length !== 0 : parsed.data.items.length === 0) {
+        return { status: 400 as const, reason: "items" as const };
+      }
       if (!deliveryType) {
         return { status: 400 as const, reason: "delivery-type" as const };
       }
@@ -975,10 +1144,6 @@ router.post(
         .limit(1);
       if (!knownType) {
         return { status: 400 as const, reason: "unknown-delivery-type" as const };
-      }
-      const sourceDeliveryType = source.deliveryType ?? site.deliveryType;
-      if (deliveryType === sourceDeliveryType) {
-        return { status: 400 as const, reason: "same-delivery-type" as const };
       }
 
       const [existingRequest] = await tx
@@ -1002,6 +1167,9 @@ router.post(
         if (!existingOrder) {
           return { status: 409 as const, reason: "request-conflict" as const };
         }
+        const requestedSourceAt = parsed.data.sourceMessageAt
+          ? new Date(parsed.data.sourceMessageAt)
+          : null;
         const existingItems = await tx
           .select({
             productId: orderItemsTable.productId,
@@ -1016,6 +1184,11 @@ router.post(
         if (
           existingRequest.deliveryType !== deliveryType ||
           (existingOrder.note ?? null) !== (parsed.data.note ?? null) ||
+          (existingOrder.sourceChat ?? null) !== (parsed.data.sourceChat ?? null) ||
+          (existingOrder.sourceAuthor ?? null) !== (parsed.data.sourceAuthor ?? null) ||
+          (existingOrder.sourceMessageId ?? null) !== (parsed.data.sourceMessageId ?? null) ||
+          (existingOrder.sourceText ?? null) !== (parsed.data.sourceText ?? null) ||
+          (existingOrder.sourceMessageAt?.getTime() ?? null) !== (requestedSourceAt?.getTime() ?? null) ||
           normalizedOrderItems(
             existingItems.map((item) => ({
               productId: item.productId,
@@ -1033,10 +1206,10 @@ router.post(
       }
 
       const productIds = [...new Set(parsed.data.items.map((item) => item.productId))];
-      const products = await tx
+      const products = productIds.length ? await tx
         .select()
         .from(productsTable)
-        .where(inArray(productsTable.id, productIds));
+        .where(inArray(productsTable.id, productIds)) : [];
       const productMap = new Map(products.map((product) => [product.id, product]));
       if (products.length !== productIds.length) {
         return { status: 404 as const, reason: "products" as const };
@@ -1046,11 +1219,21 @@ router.post(
         .insert(ordersTable)
         .values({
           clientId: client.id,
+          siteId: site.id,
+          siteName: site.name,
+          siteAddress: site.address,
           isPaid: false,
           note: parsed.data.note ?? null,
+          sourceChat: parsed.data.sourceChat ?? null,
+          sourceAuthor: parsed.data.sourceAuthor ?? null,
+          sourceMessageAt: parsed.data.sourceMessageAt
+            ? new Date(parsed.data.sourceMessageAt)
+            : null,
+          sourceMessageId: parsed.data.sourceMessageId ?? null,
+          sourceText: parsed.data.sourceText ?? null,
         })
         .returning();
-      await tx.insert(orderItemsTable).values(
+      if (parsed.data.items.length) await tx.insert(orderItemsTable).values(
         parsed.data.items.map((item) => ({
           orderId: order.id,
           productId: item.productId,
@@ -1071,6 +1254,12 @@ router.post(
           deliveryType,
           scheduleMonth: source.scheduleMonth,
           logisticianNote: source.logisticianNote,
+          additionalOrderStatus: parsed.data.needsConfirmation
+            ? "pending_confirmation"
+            : null,
+          confirmReason: parsed.data.needsConfirmation
+            ? parsed.data.confirmReason ?? null
+            : null,
         })
         .returning();
       return {
@@ -1105,9 +1294,9 @@ router.post(
         error:
           outcome.reason === "unknown-delivery-type"
             ? "Выбранный тип поставки отсутствует в справочнике"
-            : outcome.reason === "same-delivery-type"
-              ? "Тип дополнительной доставки должен отличаться от исходной"
-              : "Тип дополнительной доставки не может быть пустым",
+            : outcome.reason === "items"
+              ? "Для закрытия, открывашки и отмывки товары не выбираются; для остальных типов добавьте позиции заказа"
+            : "Тип дополнительной доставки не может быть пустым",
       });
       return;
     }
@@ -1141,9 +1330,162 @@ router.post(
   },
 );
 
+router.patch(
+  "/deliveries/:id/additional-order-review",
+  canEditDeliveries,
+  async (req, res): Promise<void> => {
+    const params = ReviewAdditionalOrderParams.safeParse(req.params);
+    const body = ReviewAdditionalOrderBody.safeParse(req.body);
+    if (!params.success) {
+      res.status(400).json({ error: params.error.message });
+      return;
+    }
+    if (!body.success) {
+      res.status(400).json({ error: body.error.message });
+      return;
+    }
+
+    const rejectReason = body.data.rejectReason?.trim() ?? "";
+    if (body.data.decision === "reject" && !rejectReason) {
+      res.status(400).json({ error: "Укажите причину отклонения допзаказа" });
+      return;
+    }
+    if (body.data.decision === "confirm" && body.data.rejectReason !== undefined) {
+      res.status(400).json({ error: "Причина отклонения передаётся только при отклонении" });
+      return;
+    }
+    if (body.data.decision === "confirm" && !body.data.targetDeliveryId) {
+      res.status(400).json({ error: "Выберите доставку для допзаказа" });
+      return;
+    }
+    if (body.data.decision === "reject" && body.data.targetDeliveryId !== undefined) {
+      res.status(400).json({ error: "Доставку можно выбрать только при подтверждении" });
+      return;
+    }
+
+    const targetStatus =
+      body.data.decision === "confirm" ? "confirmed" : "rejected";
+    const outcome = await db.transaction(async (tx) => {
+      const [delivery] = await tx
+        .select()
+        .from(deliveriesTable)
+        .where(eq(deliveriesTable.id, params.data.id))
+        .for("update")
+        .limit(1);
+      if (!delivery || delivery.archivedAt) return "not-found" as const;
+      if (
+        !delivery.orderId ||
+        delivery.additionalOrderStatus !== "pending_confirmation"
+      ) {
+        return "not-pending" as const;
+      }
+      const targetDelivery =
+        targetStatus === "confirmed" && body.data.targetDeliveryId
+          ? await lockAssignableAdditionalOrderDelivery(
+              tx,
+              body.data.targetDeliveryId,
+              delivery.siteId,
+            )
+          : null;
+      if (targetStatus === "confirmed" && !targetDelivery) {
+        return "invalid-target" as const;
+      }
+      await tx
+        .update(deliveriesTable)
+        .set({
+          additionalOrderStatus: targetStatus,
+          rejectReason: targetStatus === "rejected" ? rejectReason : null,
+          ...(targetDelivery
+            ? {
+                parentDeliveryId: targetDelivery.id,
+                plannedDate: targetDelivery.plannedDate,
+                correctedPlannedDate: targetDelivery.correctedPlannedDate,
+                driverUserId: targetDelivery.driverUserId,
+                scheduleMonth:
+                  targetDelivery.scheduleMonth ??
+                  targetDelivery.plannedDate!.slice(0, 7),
+              }
+            : {}),
+        })
+        .where(eq(deliveriesTable.id, delivery.id));
+      return "updated" as const;
+    });
+
+    if (outcome === "not-found") {
+      res.status(404).json({ error: "Дополнительная доставка не найдена" });
+      return;
+    }
+    if (outcome === "not-pending") {
+      res.status(409).json({
+        error: "Дополнительный заказ уже рассмотрен или не требует подтверждения",
+      });
+      return;
+    }
+    if (outcome === "invalid-target") {
+      res.status(409).json({
+        error: "Выбранная доставка недоступна. Выберите невыполненную доставку этого магазина за текущий или следующий месяц",
+      });
+      return;
+    }
+
+    const [row] = await db
+      .select({
+        delivery: deliveriesTable,
+        siteName: sitesTable.name,
+        siteAddress: sitesTable.address,
+        tradeNetworkName: sitesTable.customer,
+        clientId: sitesTable.clientId,
+        clientName: sitesTable.client,
+        managerContact: sitesTable.managerContact,
+        driverName: appUsersTable.name,
+        driverEmail: appUsersTable.email,
+      })
+      .from(deliveriesTable)
+      .innerJoin(sitesTable, eq(deliveriesTable.siteId, sitesTable.id))
+      .leftJoin(appUsersTable, eq(deliveriesTable.driverUserId, appUsersTable.id))
+      .where(eq(deliveriesTable.id, params.data.id))
+      .limit(1);
+    if (!row) {
+      res.status(404).json({ error: "Дополнительная доставка не найдена" });
+      return;
+    }
+    const counts = await photosCountMap([row.delivery.id]);
+    const enrichment = await deliveryDtoEnrichmentMap([row.delivery.id]);
+    res.json(
+      ReviewAdditionalOrderResponse.parse(
+        toDeliveryDto(
+          row.delivery,
+          row.siteName,
+          row.siteAddress,
+          counts.get(row.delivery.id) ?? 0,
+          row.driverName || row.driverEmail || "Не назначен",
+          row.managerContact,
+          {
+            ...(enrichment.get(row.delivery.id) ?? {}),
+            tradeNetworkName: row.tradeNetworkName,
+            clientId: row.clientId,
+            clientName: row.clientName,
+          },
+        ),
+      ),
+    );
+  },
+);
+
+router.get("/deliveries/schedule-import-status", canEditDeliveries, async (req, res): Promise<void> => {
+  const month = req.query.month;
+  if (!isValidMonth(month)) {
+    res.status(400).json({ error: INVALID_MONTH_MESSAGE });
+    return;
+  }
+  const [imported] = await db.select().from(deliveryScheduleImportsTable)
+    .where(eq(deliveryScheduleImportsTable.month, month));
+  res.json({ month, imported: !!imported, canImport: req.appUser?.role === "admin" || !imported });
+});
+
 router.post(
   "/deliveries/bulk",
-  requireAdmin,
+  canEditDeliveries,
   async (req, res): Promise<void> => {
     if (hasInvalidCreateDates(req.body, true)) {
       res.status(400).json({
@@ -1246,7 +1588,21 @@ router.post(
       return;
     }
 
-    const existingDeliveries = await db
+    const admin = req.appUser?.role === "admin";
+    const months = [...new Set(normalizedItems.map((item) => item.scheduleMonth!))];
+    if (!admin && (months.length !== 1 || normalizedItems.some((item) => item.actualDate || item.correctedPlannedDate))) {
+      res.status(400).json({ error: "Загрузите план одного месяца без фактических и корректирующих дат" });
+      return;
+    }
+
+    let inserted;
+    try {
+      inserted = await db.transaction(async (tx) => {
+        await lockScheduleImportMonths(tx, months);
+        for (const month of months) {
+          await recordScheduleImport(tx, month, admin);
+        }
+    const existingDeliveries = await tx
       .select({
         siteId: deliveriesTable.siteId,
         plannedDate: deliveriesTable.plannedDate,
@@ -1274,13 +1630,11 @@ router.post(
     });
 
     if (newItems.length === 0) {
-      res.status(201).json(CreateDeliveriesBulkResponse.parse([]));
-      return;
+      // Do not consume the monthly permission for an empty/no-op attempt.
+      throw new EmptyScheduleImport();
     }
 
-    let inserted;
-    try {
-      inserted = await db
+      return await tx
         .insert(deliveriesTable)
         .values(
           newItems.map((item) => ({
@@ -1294,10 +1648,25 @@ router.post(
           })),
         )
         .returning();
+      });
     } catch (error) {
+      if (error instanceof EmptyScheduleImport) {
+        res.status(201).json(CreateDeliveriesBulkResponse.parse([]));
+        return;
+      }
+      if (error instanceof ScheduleImportConflict) {
+        res.status(409).json({ error: error.message });
+        return;
+      }
       if (isDeliveryScheduleUniqueViolation(error)) {
         res.status(409).json({
           error: "Конфликт строк графика: слот уже занят другой доставкой",
+        });
+        return;
+      }
+      if (isDeliveryDriverForeignKeyViolation(error)) {
+        res.status(400).json({
+          error: "Один или несколько пользователей не являются водителями",
         });
         return;
       }
@@ -1430,9 +1799,234 @@ router.post(
 );
 
 router.post(
+  "/deliveries/bulk/update",
+  canEditDeliveries,
+  async (req, res): Promise<void> => {
+    const body =
+      req.body && typeof req.body === "object" && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : null;
+    const hasDriver = body
+      ? Object.prototype.hasOwnProperty.call(body, "driverUserId")
+      : false;
+    const hasPlannedDate = body
+      ? Object.prototype.hasOwnProperty.call(body, "plannedDate")
+      : false;
+    if (Number(hasDriver) + Number(hasPlannedDate) !== 1) {
+      res.status(400).json({
+        error:
+          "Укажите ровно одно изменение: водителя или плановую дату",
+      });
+      return;
+    }
+    const rawSnapshots = Array.isArray(body?.deliveries)
+      ? body.deliveries
+      : [];
+    if (
+      (hasPlannedDate &&
+        (typeof body?.plannedDate !== "string" ||
+          !isRealIsoDate(body.plannedDate))) ||
+      rawSnapshots.some(
+        (item) =>
+          item !== null &&
+          typeof item === "object" &&
+          !Array.isArray(item) &&
+          (item as Record<string, unknown>).expectedPlannedDate !== null &&
+          (typeof (item as Record<string, unknown>).expectedPlannedDate !==
+            "string" ||
+            !isRealIsoDate(
+              (item as Record<string, unknown>).expectedPlannedDate as string,
+            )),
+      )
+    ) {
+      res.status(400).json({
+        error: "Даты должны быть корректными датами в формате YYYY-MM-DD",
+      });
+      return;
+    }
+
+    const parsed = UpdateDeliveriesBulkBody.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.message });
+      return;
+    }
+    const ids = parsed.data.deliveries.map((item) => item.id);
+    if (new Set(ids).size !== ids.length) {
+      res.status(400).json({
+        error: "Каждая доставка должна быть указана только один раз",
+      });
+      return;
+    }
+
+    const snapshots = new Map(
+      parsed.data.deliveries.map((item) => [
+        item.id,
+        {
+          expectedDriverUserId: item.expectedDriverUserId,
+          expectedPlannedDate: item.expectedPlannedDate
+            ? item.expectedPlannedDate.toISOString().slice(0, 10)
+            : null,
+        },
+      ]),
+    );
+    const plannedDate = hasPlannedDate
+      ? parsed.data.plannedDate!.toISOString().slice(0, 10)
+      : undefined;
+    const driverUserId = hasDriver
+      ? (parsed.data.driverUserId ?? null)
+      : undefined;
+
+    try {
+      const outcome = await db.transaction(async (tx) => {
+        // Keep the same parent-before-child lock order as user deletion:
+        // deleting an app user locks that user before ON DELETE updates the
+        // referencing deliveries.
+        if (driverUserId) {
+          const [driver] = await tx
+            .select()
+            .from(appUsersTable)
+            .where(eq(appUsersTable.id, driverUserId))
+            // FOR SHARE also blocks role/isDriver changes, so eligibility
+            // cannot change between validation and delivery updates.
+            .for("share")
+            .limit(1);
+          if (!driver || !isDriverUser(driver)) {
+            return {
+              conflict: "Выбранный пользователь не является активным водителем",
+            };
+          }
+        }
+
+        const locked = await tx
+          .select()
+          .from(deliveriesTable)
+          .where(inArray(deliveriesTable.id, ids))
+          .orderBy(deliveriesTable.id)
+          .for("update");
+
+        if (locked.length !== ids.length) {
+          return { conflict: "Одна или несколько доставок больше не существуют" };
+        }
+        if (hasPlannedDate) {
+          for (const delivery of locked) {
+            if (await deliveryHasFrozenOrder(delivery.id, tx)) {
+              return { conflict: BILLED_ORDER_ERROR };
+            }
+          }
+        }
+        const archived = locked.find((delivery) => delivery.archivedAt);
+        if (archived) {
+          return { conflict: "Архивная доставка недоступна для изменения" };
+        }
+        const closed = locked.find((delivery) => delivery.actApprovedAt);
+        if (closed) {
+          return { conflict: "Закрытая доставка недоступна для изменения" };
+        }
+        const completed = locked.find((delivery) => delivery.actualDate);
+        if (completed) {
+          return { conflict: "Выполненная доставка недоступна для изменения" };
+        }
+        const stale = locked.find((delivery) => {
+          const expected = snapshots.get(delivery.id)!;
+          return (
+            delivery.driverUserId !== expected.expectedDriverUserId ||
+            delivery.plannedDate !== expected.expectedPlannedDate
+          );
+        });
+        if (stale) {
+          return {
+            conflict:
+              "Данные доставок изменились после выбора. Обновите список и повторите операцию",
+          };
+        }
+
+        const assignedSiteIds = req.appUser?.assignedSiteIds;
+        if (
+          assignedSiteIds !== null &&
+          assignedSiteIds !== undefined &&
+          locked.some(
+            (delivery) => !assignedSiteIds.includes(delivery.siteId),
+          )
+        ) {
+          return { forbidden: "Одна или несколько доставок находятся вне доступных объектов" };
+        }
+
+        if (plannedDate !== undefined) {
+          const wrongMonth = locked.find(
+            (delivery) =>
+              plannedDate.slice(0, 7) !==
+              effectiveMonth(delivery.plannedDate, delivery.scheduleMonth),
+          );
+          if (wrongMonth) {
+            return {
+              conflict:
+                "Новая дата должна относиться к месяцу графика каждой доставки",
+            };
+          }
+        }
+
+        const changed = locked.filter((delivery) =>
+          plannedDate !== undefined
+            ? delivery.plannedDate !== plannedDate
+            : delivery.driverUserId !== driverUserId,
+        );
+        for (const delivery of changed) {
+          await tx
+            .update(deliveriesTable)
+            .set(
+              plannedDate !== undefined
+                ? {
+                    plannedDate,
+                    rescheduledFromDate:
+                      delivery.rescheduledFromDate ?? delivery.plannedDate,
+                    rescheduledBy:
+                      req.appUser?.name ??
+                      req.appUser?.email ??
+                      "неизвестно",
+                    rescheduledAt: new Date(),
+                  }
+                : { driverUserId },
+            )
+            .where(eq(deliveriesTable.id, delivery.id));
+        }
+        return { updated: changed.length };
+      });
+
+      if ("forbidden" in outcome) {
+        res.status(403).json({ error: outcome.forbidden });
+        return;
+      }
+      if ("conflict" in outcome) {
+        res.status(409).json({ error: outcome.conflict });
+        return;
+      }
+      res.json(UpdateDeliveriesBulkResponse.parse(outcome));
+    } catch (error) {
+      if (isDeliveryScheduleUniqueViolation(error)) {
+        res.status(409).json({
+          error: "Конфликт строк графика: слот уже занят другой доставкой",
+        });
+        return;
+      }
+      if (isDeliveryDriverForeignKeyViolation(error)) {
+        res.status(409).json({
+          error: "Выбранный водитель был удалён. Обновите список и повторите операцию",
+        });
+        return;
+      }
+      throw error;
+    }
+  },
+);
+
+router.post(
   "/deliveries/bulk/replace",
   requireAdmin,
   async (req, res): Promise<void> => {
+    if (!isValidMonth(req.body?.month)) {
+      res.status(400).json({ error: INVALID_MONTH_MESSAGE });
+      return;
+    }
     if (hasInvalidCreateDates(req.body, true)) {
       res.status(400).json({
         error: "Даты должны быть корректными датами в формате YYYY-MM-DD",
@@ -1530,6 +2124,7 @@ router.post(
     let replacement;
     try {
       replacement = await db.transaction(async (tx) => {
+        await lockScheduleImportMonths(tx, [parsed.data.month]);
         const existingDeliveries = await tx
           .select({
             id: deliveriesTable.id,
@@ -1552,6 +2147,9 @@ router.post(
         const existingIds = existingDeliveries
           .filter((delivery) => delivery.plannedDate !== null)
           .map((delivery) => delivery.id);
+        for (const delivery of existingDeliveries) {
+          if (await deliveryHasFrozenOrder(delivery.id, tx)) throw new BillingError(409, BILLED_ORDER_ERROR);
+        }
         if (existingDeliveries.some((delivery) => delivery.actualDate !== null)) {
           return { kind: "actual" as const };
         }
@@ -1673,9 +2271,20 @@ router.post(
           })),
         )
         .returning();
+      if (normalizedItems.length > 0) await recordScheduleImport(tx, parsed.data.month, true);
       return { kind: "ok" as const, inserted };
       });
     } catch (error) {
+      if (error instanceof BillingError) {
+        res.status(error.status).json({ error: error.message });
+        return;
+      }
+      if (isDeliveryDriverForeignKeyViolation(error)) {
+        res.status(400).json({
+          error: "Один или несколько пользователей не являются водителями",
+        });
+        return;
+      }
       if (isDeliveryScheduleUniqueViolation(error)) {
         res.status(409).json({
           error: "Конфликт строк графика: слот уже занят другой доставкой",
@@ -1861,7 +2470,7 @@ router.patch(
       updateValues.actApprovedBy = null;
     }
     if (parsed.data.logisticianNote !== undefined) {
-      if (req.appUser!.role !== "logistician") {
+      if (!isLogisticianRole(req.appUser!.role)) {
         res.status(403).json({
           error: "Примечание к доставке может изменять только логист",
         });
@@ -1891,12 +2500,19 @@ router.patch(
 
     let delivery: typeof deliveriesTable.$inferSelect | undefined;
     try {
-      [delivery] = await db
-        .update(deliveriesTable)
-        .set(updateValues)
-        .where(and(...updateConditions))
-        .returning();
+      [delivery] = await db.transaction(async (tx) => {
+        const [locked] = await tx.select().from(deliveriesTable)
+          .where(eq(deliveriesTable.id, params.data.id)).for("update");
+        if (!locked) return [];
+        if (parsed.data.plannedDate !== undefined &&
+          await deliveryHasFrozenOrder(locked.id, tx)) throw new BillingError(409, BILLED_ORDER_ERROR);
+        return tx.update(deliveriesTable).set(updateValues).where(and(...updateConditions)).returning();
+      });
     } catch (error) {
+      if (error instanceof BillingError) {
+        res.status(error.status).json({ error: error.message });
+        return;
+      }
       if (isDeliveryDriverForeignKeyViolation(error)) {
         res
           .status(400)
@@ -2105,8 +2721,14 @@ router.post(
 
     let delivery: typeof deliveriesTable.$inferSelect;
     try {
-      [delivery] = await db
-        .update(deliveriesTable)
+      [delivery] = await db.transaction(async (tx) => {
+        const [locked] = await tx.select().from(deliveriesTable)
+          .where(eq(deliveriesTable.id, params.data.id)).for("update");
+        if (!locked || locked.archivedAt || locked.actualDate) {
+          throw new BillingError(409, "Состояние доставки изменилось. Повторите изменение");
+        }
+        if (await deliveryHasFrozenOrder(locked.id, tx)) throw new BillingError(409, BILLED_ORDER_ERROR);
+        return tx.update(deliveriesTable)
         .set({
           plannedDate: newDate,
           // Keep the very first planned date across repeated reschedules.
@@ -2123,7 +2745,12 @@ router.post(
           ),
         )
         .returning();
+      });
     } catch (error) {
+      if (error instanceof BillingError) {
+        res.status(error.status).json({ error: error.message });
+        return;
+      }
       if (isDeliveryScheduleUniqueViolation(error)) {
         res.status(409).json({ error: "Такая строка графика уже существует" });
         return;
@@ -2280,6 +2907,15 @@ router.get("/deliveries/:id/photos", async (req, res): Promise<void> => {
       .json({ error: "Нет прав просматривать акты этой доставки" });
     return;
   }
+  if (
+    delivery.additionalOrderStatus === "pending_confirmation" ||
+    delivery.additionalOrderStatus === "rejected"
+  ) {
+    res.status(409).json({
+      error: "Дополнительный заказ ещё не подтверждён логистом",
+    });
+    return;
+  }
 
   const rows = await db
     .select()
@@ -2292,7 +2928,17 @@ router.get("/deliveries/:id/photos", async (req, res): Promise<void> => {
     )
     .orderBy(deliveryPhotosTable.createdAt);
 
-  res.json(ListDeliveryPhotosResponse.parse(rows));
+  res.json(
+    ListDeliveryPhotosResponse.parse(
+      rows.map((photo) => ({
+        ...photo,
+        fileName: ensureDeliveryActFileNameExtension(
+          photo.fileName,
+          photo.mimeType,
+        ),
+      })),
+    ),
+  );
 });
 
 // Attach a photo act: allowed for delivery editors OR the driver assigned to this delivery.
@@ -2307,12 +2953,22 @@ router.post("/deliveries/:id/photos", async (req, res): Promise<void> => {
     .select({
       driverUserId: deliveriesTable.driverUserId,
       archivedAt: deliveriesTable.archivedAt,
+      additionalOrderStatus: deliveriesTable.additionalOrderStatus,
     })
     .from(deliveriesTable)
     .where(eq(deliveriesTable.id, params.data.id))
     .limit(1);
   if (!authorizedDelivery) {
     res.status(404).json({ error: "Доставка не найдена" });
+    return;
+  }
+  if (
+    authorizedDelivery.additionalOrderStatus === "pending_confirmation" ||
+    authorizedDelivery.additionalOrderStatus === "rejected"
+  ) {
+    res.status(409).json({
+      error: "Дополнительный заказ нельзя включить в маршрут до подтверждения логистом",
+    });
     return;
   }
   if (
@@ -2370,7 +3026,8 @@ router.post("/deliveries/:id/photos", async (req, res): Promise<void> => {
           cleanup: true,
         };
       }
-      if (!delivery.actualDate) {
+      const confirmedDate = parsed.data.confirmedActualDate;
+      if (!delivery.actualDate && !confirmedDate) {
         return {
           status: 400 as const,
           error: "Сначала подтвердите фактическую дату доставки",
@@ -2390,6 +3047,16 @@ router.post("/deliveries/:id/photos", async (req, res): Promise<void> => {
           error: "Закрытая доставка недоступна для изменения водителем",
           cleanup: true,
         };
+      }
+
+      if (confirmedDate) {
+        const date = new Date(`${confirmedDate}T00:00:00Z`);
+        if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== confirmedDate || confirmedDate > todayLocalISO() ||
+            !delivery.plannedDate ||
+            !isDateInPlannedMonth(delivery.plannedDate, confirmedDate, delivery.scheduleMonth) ||
+            (delivery.actualDate && delivery.actualDate !== confirmedDate)) {
+          return { status: 400 as const, error: "Проверьте фактическую дату: она должна совпадать с месяцем плана и не менять уже подтверждённую дату", cleanup: true };
+        }
       }
 
       await acquireDeliveryUploadLock(tx, parsed.data.objectPath);
@@ -2436,7 +3103,10 @@ router.post("/deliveries/:id/photos", async (req, res): Promise<void> => {
         .values({
           deliveryId: delivery.id,
           objectPath: parsed.data.objectPath,
-          fileName: parsed.data.fileName,
+          fileName: ensureDeliveryActFileNameExtension(
+            parsed.data.fileName,
+            actualMimeType,
+          ),
           mimeType: actualMimeType,
           uploadedBy: req.appUser?.name ?? req.appUser?.email ?? "неизвестно",
         })
@@ -2450,10 +3120,13 @@ router.post("/deliveries/:id/photos", async (req, res): Promise<void> => {
         };
       }
 
-      if (delivery.actApprovedAt) {
+      if (delivery.actApprovedAt || (!delivery.actualDate && confirmedDate)) {
         await tx
           .update(deliveriesTable)
-          .set({ actApprovedAt: null, actApprovedBy: null })
+          .set({
+            ...(!delivery.actualDate && confirmedDate ? { actualDate: confirmedDate } : {}),
+            actApprovedAt: null, actApprovedBy: null,
+          })
           .where(eq(deliveriesTable.id, delivery.id));
       }
 
@@ -2482,6 +3155,74 @@ router.post("/deliveries/:id/photos", async (req, res): Promise<void> => {
   }
 
   res.status(201).json(AddDeliveryPhotoResponse.parse(outcome.photo));
+});
+
+router.patch("/delivery-photos/:id", async (req, res): Promise<void> => {
+  const params = UpdateDeliveryPhotoCaptionParams.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+  const body = UpdateDeliveryPhotoCaptionBody.safeParse(
+    req.body && typeof req.body === "object" && typeof req.body.caption === "string"
+      ? { ...req.body, caption: req.body.caption.trim() }
+      : req.body,
+  );
+  if (!body.success) {
+    res.status(400).json({ error: "Подпись должна содержать не более 200 символов" });
+    return;
+  }
+  const caption = body.data.caption || null;
+
+  try {
+    const outcome = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select({ deliveryId: deliveryPhotosTable.deliveryId })
+        .from(deliveryPhotosTable)
+        .where(and(eq(deliveryPhotosTable.id, params.data.id), isNull(deliveryPhotosTable.deletionPendingAt)))
+        .limit(1);
+      if (!existing) return { status: 404 as const };
+
+      // Lock the parent first, as upload/delete/approval do, then recheck the act.
+      const [delivery] = await tx
+        .select()
+        .from(deliveriesTable)
+        .where(eq(deliveriesTable.id, existing.deliveryId))
+        .for("update")
+        .limit(1);
+      if (!delivery) return { status: 404 as const };
+      if (delivery.archivedAt || delivery.deletionPendingAt || delivery.actApprovedAt) {
+        return { status: 409 as const };
+      }
+      if (!canUploadDeliveryActs(req.appUser, delivery.driverUserId)) {
+        return { status: 403 as const };
+      }
+
+      const [photo] = await tx
+        .update(deliveryPhotosTable)
+        .set({ caption })
+        .where(and(
+          eq(deliveryPhotosTable.id, params.data.id),
+          eq(deliveryPhotosTable.deliveryId, delivery.id),
+          isNull(deliveryPhotosTable.deletionPendingAt),
+        ))
+        .returning();
+      if (!photo) return { status: 404 as const };
+      return { status: 200 as const, photo };
+    });
+    if (outcome.status === 404) {
+      res.status(404).json({ error: "Акт не найден" });
+    } else if (outcome.status === 409) {
+      res.status(409).json({ error: "Закрытая или архивная доставка недоступна для изменения" });
+    } else if (outcome.status === 403) {
+      res.status(403).json({ error: "Нет прав изменять акты этой доставки" });
+    } else {
+      res.json(UpdateDeliveryPhotoCaptionResponse.parse(outcome.photo));
+    }
+  } catch (error) {
+    req.log?.error({ err: error }, "Failed to update delivery act caption");
+    res.status(500).json({ error: "Не удалось сохранить подпись акта" });
+  }
 });
 
 router.delete(
@@ -2517,6 +3258,7 @@ router.delete(
         if (!delivery) {
           return { status: 404 as const };
         }
+        if (await deliveryHasFrozenOrder(delivery.id, tx)) throw new BillingError(409, BILLED_ORDER_ERROR);
         if (delivery.archivedAt) {
           return { status: 409 as const };
         }
@@ -2593,6 +3335,10 @@ router.delete(
         return;
       }
     } catch (error) {
+      if (error instanceof BillingError) {
+        res.status(error.status).json({ error: error.message });
+        return;
+      }
       req.log?.error({ err: error }, "Failed to delete delivery act");
       res.status(500).json({ error: "Не удалось удалить акт" });
       return;
@@ -2631,6 +3377,7 @@ router.delete(
           return { status: 409 as const, reason: "deleting" as const };
         }
         if (delivery.archivedAt) return { status: 204 as const };
+        if (await deliveryHasFrozenOrder(delivery.id, tx)) throw new BillingError(409, BILLED_ORDER_ERROR);
         await tx
           .update(deliveriesTable)
           .set({
@@ -2659,6 +3406,10 @@ router.delete(
         return;
       }
     } catch (error) {
+      if (error instanceof BillingError) {
+        res.status(error.status).json({ error: error.message });
+        return;
+      }
       req.log?.error({ err: error }, "Failed to archive delivery");
       res.status(500).json({ error: "Не удалось архивировать доставку" });
       return;

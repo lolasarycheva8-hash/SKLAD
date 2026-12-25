@@ -5,6 +5,7 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { CalendarMonth } from "./calendarMonth";
 
 export interface CreateDeliveryInput {
   siteId: string;
@@ -24,9 +25,5 @@ export interface CreateDeliveryInput {
    * @nullable
    */
   deliveryType?: string | null;
-  /**
-   * @nullable
-   * @pattern ^\d{4}-(0[1-9]|1[0-2])$
-   */
-  scheduleMonth?: string | null;
+  scheduleMonth?: CalendarMonth | null;
 }

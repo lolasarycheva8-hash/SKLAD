@@ -2,6 +2,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import type { PoolClient } from "pg";
 import * as schema from "./schema";
+import { reportIdlePoolError } from "./pool-error";
 
 const { Pool } = pg;
 
@@ -29,10 +30,8 @@ export const pool = new Pool({
   connectionTimeoutMillis: 10_000,
 });
 
-pool.on("error", (err) => {
-  // Don't crash the process on an idle-client error; log and let the pool recover.
-  console.error("Unexpected idle Postgres client error", err);
-});
+// Keep an error listener so pg can discard failed idle clients and recover.
+pool.on("error", reportIdlePoolError);
 
 export const db = drizzle(pool, { schema });
 

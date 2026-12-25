@@ -7,6 +7,10 @@ import {
   canAccessDeliveryActs,
   canEditDeliveries,
   canUploadDeliveryActs,
+  deliveryActExtensionFromBytes,
+  deliveryActExtensionFromMimeType,
+  deliveryActHasKnownExtension,
+  ensureDeliveryActFileNameExtension,
   isAllowedDeliveryActMimeType,
   isDateInPlannedMonth,
   isDeliveryActAlreadyAttached,
@@ -35,6 +39,24 @@ test("для доставки без даты используется меся�
   assert.equal(isDateInPlannedMonth(null, "2026-09-12", "2026-09"), true);
   assert.equal(isDateInPlannedMonth(null, "2026-10-01", "2026-09"), false);
   assert.equal(isDateInPlannedMonth(null, "2026-09-12"), false);
+});
+
+test("расширение акта определяется по MIME, известному суффиксу или сигнатуре файла", () => {
+  assert.equal(deliveryActExtensionFromMimeType("image/jpeg"), ".jpg");
+  assert.equal(deliveryActExtensionFromMimeType("image/png; charset=binary"), ".png");
+  assert.equal(deliveryActExtensionFromMimeType("application/pdf"), ".pdf");
+  assert.equal(deliveryActExtensionFromMimeType("application/octet-stream"), null);
+
+  assert.equal(deliveryActExtensionFromBytes(Buffer.from([0xff, 0xd8, 0xff, 0x00])), ".jpg");
+  assert.equal(deliveryActExtensionFromBytes(Buffer.from([0x89, 0x50, 0x4e, 0x47])), ".png");
+  assert.equal(deliveryActExtensionFromBytes(Buffer.from("%PDF-1.7")), ".pdf");
+  assert.equal(deliveryActExtensionFromBytes(Buffer.from("unknown")), null);
+
+  assert.equal(deliveryActHasKnownExtension("Акт 50442 22.12.jpg"), true);
+  assert.equal(deliveryActHasKnownExtension("Акт 50442 22.12"), false);
+  assert.equal(ensureDeliveryActFileNameExtension("Акт 50442 22.12", "image/jpeg"), "Акт 50442 22.12.jpg");
+  assert.equal(ensureDeliveryActFileNameExtension("акт.pdf", "image/jpeg"), "акт.pdf");
+  assert.equal(ensureDeliveryActFileNameExtension("Акт без типа", null, Buffer.from("%PDF-1.7")), "Акт без типа.pdf");
 });
 
 test("логист доставок и назначенный водитель видят акты", () => {
@@ -110,7 +132,7 @@ test("деактивированный водитель не получает д
   );
 });
 
-test("руководитель назначенного раздела подтверждает акт, но не редактирует и не загружает", () => {
+test("руководитель назначенного раздела имеет полную логистическую работу с актами", () => {
   const manager = {
     id: "manager",
     isDriver: false,
@@ -119,29 +141,31 @@ test("руководитель назначенного раздела подт�
   };
   assert.equal(canApproveDeliveryActs(manager), true);
   assert.equal(canAccessDeliveryActs(manager, null), true);
-  assert.equal(canEditDeliveries(manager), false);
-  assert.equal(canUploadDeliveryActs(manager, null), false);
+  assert.equal(canEditDeliveries(manager), true);
+  assert.equal(canUploadDeliveryActs(manager, null), true);
 });
 
-test("логист изменяет только назначенный раздел", () => {
-  assert.equal(
-    canEditDeliveries({
-      id: "logistician",
-      isDriver: false,
-      role: "logistician",
-      editableSections: ["deliveries"],
-    }),
-    true,
-  );
-  assert.equal(
-    canEditDeliveries({
-      id: "logistician",
-      isDriver: false,
-      role: "logistician",
-      editableSections: ["sites"],
-    }),
-    false,
-  );
+test("обе логистические роли изменяют только назначенный раздел", () => {
+  for (const role of ["logistician", "manager"]) {
+    assert.equal(
+      canEditDeliveries({
+        id: role,
+        isDriver: false,
+        role,
+        editableSections: ["deliveries"],
+      }),
+      true,
+    );
+    assert.equal(
+      canEditDeliveries({
+        id: role,
+        isDriver: false,
+        role,
+        editableSections: ["sites"],
+      }),
+      false,
+    );
+  }
 });
 
 test("старые значения ролей БД нормализуются в новую модель", () => {
@@ -197,6 +221,19 @@ test("имена файлов ZIP безопасны, уникальны и не
   assert.notEqual(first, second);
   assert.equal(first.includes("objects/uploads"), false);
   assert.equal(first.includes(".."), false);
+});
+
+test("имя файла в ZIP получает расширение по MIME, не принимая дату за расширение", () => {
+  assert.equal(
+    deliveryActArchiveEntryName({
+      objectPath: "/objects/uploads/private-act",
+      fileName: "Акт 50442 22.12",
+      mimeType: "image/jpeg",
+      actualDate: "2026-12-22",
+      siteName: "50442",
+    }),
+    "50442-22.12.2026.jpg",
+  );
 });
 
 test("ZIP стримит несколько актов с безопасными именами", async () => {

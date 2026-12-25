@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { OrderSitePicker } from "@/components/order-site-picker";
 import {
   Select,
   SelectContent,
@@ -28,6 +29,50 @@ export type OrderFormProduct = {
   unit: string;
   price: number;
 };
+
+export type OrderFormSite = {
+  id: string;
+  name: string;
+  address: string;
+  clientId: string;
+};
+
+export function filterOrderSitesForClient(
+  sites: OrderFormSite[],
+  clientId: string,
+) {
+  return sites.filter((site) => site.clientId === clientId);
+}
+
+export function copiedOrderSiteSelection(
+  sourceSiteId: string | null | undefined,
+  clientId: string,
+  sites: OrderFormSite[],
+) {
+  if (!sourceSiteId) return "__none__";
+  return sites.some(
+    (site) => site.id === sourceSiteId && site.clientId === clientId,
+  )
+    ? sourceSiteId
+    : "";
+}
+
+export function siteSelectionAfterClientChange(
+  currentSiteId: string,
+  nextClientId: string,
+  sites: OrderFormSite[],
+) {
+  if (!currentSiteId || currentSiteId === "__none__") return currentSiteId;
+  return sites.some(
+    (site) => site.id === currentSiteId && site.clientId === nextClientId,
+  )
+    ? currentSiteId
+    : "";
+}
+
+export function orderSiteIdForRequest(selection: string): string | null {
+  return selection === "__none__" ? null : selection;
+}
 
 const currency = new Intl.NumberFormat("ru-RU", {
   style: "currency",
@@ -63,6 +108,11 @@ export function OrderFormFields({
   productTestIdPrefix = "order",
   hidePrices = false,
   sourceLabel,
+  sites,
+  siteId,
+  onSiteChange,
+  sitesLoading = false,
+  sitesError = false,
 }: {
   clients: OrderFormClient[];
   products: OrderFormProduct[];
@@ -80,6 +130,11 @@ export function OrderFormFields({
   productTestIdPrefix?: string;
   hidePrices?: boolean;
   sourceLabel?: string;
+  sites?: OrderFormSite[];
+  siteId?: string;
+  onSiteChange?: (value: string) => void;
+  sitesLoading?: boolean;
+  sitesError?: boolean;
 }) {
   const totalPreview = items.reduce((sum, item) => {
     const qty = Number(item.quantity) || 0;
@@ -89,8 +144,29 @@ export function OrderFormFields({
 
   return (
     <>
+      {sites && onSiteChange && (
+        <div className="space-y-2">
+          <Label>Магазин и адрес</Label>
+          <OrderSitePicker
+            sites={sites}
+            value={siteId}
+            onChange={(value) => {
+              const site = sites.find((item) => item.id === value);
+              onClientChange(site?.clientId ?? "");
+              onSiteChange(value);
+            }}
+            loading={sitesLoading}
+            error={sitesError}
+          />
+          {sitesError && (
+            <p className="text-sm text-destructive" role="alert">
+              Не удалось загрузить магазины. Обновите страницу и повторите попытку.
+            </p>
+          )}
+        </div>
+      )}
       <div className="space-y-2">
-        <Label>Клиент</Label>
+        <Label>Клиент (юрлицо)</Label>
         {clientLockedName ? (
           <Input
             value={clientLockedName}
@@ -98,8 +174,18 @@ export function OrderFormFields({
             disabled
             data-testid="input-order-locked-client"
           />
+        ) : sites && siteId && siteId !== "__none__" ? (
+          <>
+            <Input
+              value={clients.find((client) => client.id === clientId)?.name ?? ""}
+              placeholder="Загрузка юрлица…"
+              readOnly
+              data-testid="input-order-auto-client"
+            />
+            <p className="text-xs text-muted-foreground">Подставлено из карточки магазина</p>
+          </>
         ) : (
-          <Select value={clientId} onValueChange={onClientChange} required>
+          <Select value={clientId} onValueChange={onClientChange} required disabled={!!sites && !siteId}>
             <SelectTrigger data-testid="select-order-client">
               <SelectValue placeholder="Выберите клиента" />
             </SelectTrigger>

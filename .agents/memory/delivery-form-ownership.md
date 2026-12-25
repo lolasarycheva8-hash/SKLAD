@@ -7,4 +7,4 @@ Keep address, branch, features, and manager tied to the selected object and read
 
 **Why:** The user chose automatic object-field population but explicitly requested editable driver, dates, and supply type. Editing a shared object from this form would unexpectedly change other deliveries.
 
-**How to apply:** Store differing supply types as a per-delivery override and retain object inheritance when no override is selected. Keep operational delivery lookups available under delivery-section permissions; creating a delivery must not require access to editing objects.
+**How to apply:** New manual deliveries require an explicit per-delivery type rather than inheriting it from the object's service mode. Retain legacy inheritance only to preserve existing delivery history. Keep operational delivery lookups available under delivery-section permissions; creating a delivery must not require access to editing objects.

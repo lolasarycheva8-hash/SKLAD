@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { extractApiError, isApiError } from "@workspace/api-client-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useUpdateMyDeliveryComment,
@@ -32,6 +33,12 @@ export function DeliveryCommentDialog({ delivery, open, onOpenChange }: Delivery
 
   isOpenRef.current = open;
 
+  // Changing selection starts a new session even when the dialog stays open.
+  // Use the ID, not the object, so a refetch of the same delivery stays current.
+  useLayoutEffect(() => {
+    dialogSessionRef.current += 1;
+  }, [delivery?.id]);
+
   useEffect(() => {
     if (open && delivery) {
       setNote(delivery.note || "");
@@ -64,7 +71,7 @@ export function DeliveryCommentDialog({ delivery, open, onOpenChange }: Delivery
           isOpenRef.current &&
           requestSessionsRef.current.get(variables) === dialogSessionRef.current;
 
-        if (err?.status === 404 || err?.response?.status === 404) {
+        if (isApiError(err) && err.status === 404) {
           queryClient.invalidateQueries({ queryKey: getListMyDeliveriesQueryKey() });
           if (!isCurrentSession) {
             return;
@@ -79,7 +86,7 @@ export function DeliveryCommentDialog({ delivery, open, onOpenChange }: Delivery
         if (!isCurrentSession) {
           return;
         }
-        toast({ title: "Ошибка", description: err.response?.data?.error ?? err.message, variant: "destructive" });
+        toast({ title: "Ошибка", description: extractApiError(err)?.message ?? err.message, variant: "destructive" });
       }
     }
   });

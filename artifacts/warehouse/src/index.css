@@ -1,3 +1,4 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
 @layer theme, base, clerk, components, utilities;
 @import "tailwindcss";
 @import "tw-animate-css";
@@ -103,57 +104,55 @@
   --elevate-1: rgba(0,0,0, .03);
   --elevate-2: rgba(0,0,0, .08);
 
-  /* Industrial Light Mode */
-  --background: 0 0% 98%;
-  --foreground: 220 10% 15%;
+  /* Lexitd dispatch: warm paper, ink and safety vermilion */
+  --background: 35 27% 96%;
+  --foreground: 222 20% 17%;
 
-  --border: 220 10% 85%;
-  --input: 220 10% 85%;
-  --ring: 24 100% 50%;
+  --border: 32 16% 84%;
+  --input: 32 16% 84%;
+  --ring: 13 75% 48%;
 
-  --card: 0 0% 100%;
-  --card-foreground: 220 10% 15%;
-  --card-border: 220 10% 90%;
+  --card: 36 33% 99%;
+  --card-foreground: 222 20% 17%;
+  --card-border: 32 18% 88%;
 
-  --popover: 0 0% 100%;
-  --popover-foreground: 220 10% 15%;
-  --popover-border: 220 10% 90%;
+  --popover: 36 33% 99%;
+  --popover-foreground: 222 20% 17%;
+  --popover-border: 32 18% 88%;
 
-  /* Safety Orange */
-  --primary: 24 100% 50%;
-  --primary-foreground: 0 0% 100%;
+  --primary: 13 75% 48%;
+  --primary-foreground: 36 33% 99%;
 
-  /* Deep Steel */
-  --secondary: 220 20% 25%;
-  --secondary-foreground: 0 0% 100%;
+  --secondary: 222 22% 24%;
+  --secondary-foreground: 36 33% 99%;
 
-  --muted: 220 10% 93%;
-  --muted-foreground: 220 10% 40%;
+  --muted: 34 23% 91%;
+  --muted-foreground: 220 11% 45%;
 
-  --accent: 220 10% 90%;
-  --accent-foreground: 220 10% 15%;
+  --accent: 27 46% 88%;
+  --accent-foreground: 222 20% 17%;
 
-  --destructive: 0 84% 60%;
-  --destructive-foreground: 0 0% 100%;
+  --destructive: 0 65% 48%;
+  --destructive-foreground: 36 33% 99%;
 
-  --chart-1: 24 100% 50%;
-  --chart-2: 220 20% 25%;
-  --chart-3: 160 80% 40%;
-  --chart-4: 45 100% 50%;
-  --chart-5: 0 84% 60%;
+  --chart-1: 13 75% 48%;
+  --chart-2: 222 22% 24%;
+  --chart-3: 154 38% 37%;
+  --chart-4: 43 76% 47%;
+  --chart-5: 0 65% 48%;
 
-  --sidebar: 220 20% 15%;
-  --sidebar-foreground: 220 10% 85%;
-  --sidebar-border: 220 20% 12%;
-  --sidebar-primary: 24 100% 50%;
-  --sidebar-primary-foreground: 0 0% 100%;
-  --sidebar-accent: 220 20% 20%;
-  --sidebar-accent-foreground: 0 0% 100%;
-  --sidebar-ring: 24 100% 50%;
+  --sidebar: 222 22% 19%;
+  --sidebar-foreground: 35 24% 88%;
+  --sidebar-border: 222 19% 15%;
+  --sidebar-primary: 13 75% 48%;
+  --sidebar-primary-foreground: 36 33% 99%;
+  --sidebar-accent: 222 18% 27%;
+  --sidebar-accent-foreground: 35 24% 95%;
+  --sidebar-ring: 13 75% 48%;
 
-  --app-font-sans: 'Inter', sans-serif;
+  --app-font-sans: 'DM Sans', sans-serif;
   --app-font-serif: Georgia, serif;
-  --app-font-mono: 'JetBrains Mono', monospace;
+  --app-font-mono: 'IBM Plex Mono', monospace;
   --radius: 0.25rem;
 
   --shadow-2xs: 0px 1px 2px 0px rgba(0,0,0,0.05);
@@ -178,36 +177,46 @@
 }
 
 .dark {
-  --background: 220 15% 10%;
-  --foreground: 220 10% 90%;
+  --background: 222 17% 12%;
+  --foreground: 35 24% 90%;
 
-  --border: 220 15% 20%;
-  --input: 220 15% 20%;
-  --ring: 24 100% 50%;
+  --border: 222 13% 25%;
+  --input: 222 13% 25%;
+  --ring: 13 75% 55%;
 
-  --card: 220 15% 12%;
-  --card-foreground: 220 10% 90%;
-  --card-border: 220 15% 20%;
+  --card: 222 16% 15%;
+  --card-foreground: 35 24% 90%;
+  --card-border: 222 13% 25%;
 
-  --popover: 220 15% 12%;
-  --popover-foreground: 220 10% 90%;
-  --popover-border: 220 15% 20%;
+  --popover: 222 16% 15%;
+  --popover-foreground: 35 24% 90%;
+  --popover-border: 222 13% 25%;
 
-  --primary: 24 100% 50%;
-  --primary-foreground: 0 0% 100%;
+  --primary: 13 75% 55%;
+  --primary-foreground: 36 33% 99%;
 
-  --secondary: 220 15% 25%;
-  --secondary-foreground: 220 10% 90%;
+  --secondary: 222 13% 27%;
+  --secondary-foreground: 35 24% 90%;
 
-  --muted: 220 15% 20%;
-  --muted-foreground: 220 10% 60%;
+  --muted: 222 13% 22%;
+  --muted-foreground: 35 10% 64%;
 
-  --accent: 220 15% 20%;
-  --accent-foreground: 220 10% 90%;
+  --accent: 222 13% 25%;
+  --accent-foreground: 35 24% 90%;
 
-  --destructive: 0 62.8% 30.6%;
-  --destructive-foreground: 0 0% 100%;
+  --destructive: 0 55% 42%;
+  --destructive-foreground: 36 33% 99%;
 }
+
+.invoice-shell { font-feature-settings: "ss01" on; }
+.invoice-mono { font-family: var(--app-font-mono); font-variant-numeric: tabular-nums; }
+.invoice-table th { font-family: var(--app-font-mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
+.invoice-table td, .invoice-table th { border-bottom: 1px solid hsl(var(--border)); }
+.invoice-table tbody tr { transition: background-color 140ms ease; }
+.invoice-table tbody tr:hover { background: hsl(var(--accent) / .36); }
+.invoice-enter { animation: invoice-in .28s ease-out both; }
+@keyframes invoice-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .invoice-enter { animation: none; } }
 
 @layer base {
   * {

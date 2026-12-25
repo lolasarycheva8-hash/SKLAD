@@ -16,11 +16,16 @@ import {
 } from "../lib/deliveries";
 import { cached } from "../lib/cache";
 import { requireAdmin } from "../middlewares/requirePermission";
+import { INVALID_MONTH_MESSAGE, isValidMonth } from "../lib/calendar-month";
 
 const router: IRouter = Router();
 router.use("/dashboard", requireAdmin);
 
 router.get("/dashboard/delivery-summary", async (req, res): Promise<void> => {
+  if (req.query.month !== undefined && !isValidMonth(req.query.month)) {
+    res.status(400).json({ error: INVALID_MONTH_MESSAGE });
+    return;
+  }
   const query = GetDeliveryDashboardSummaryQueryParams.safeParse(req.query);
   if (!query.success) {
     res.status(400).json({ error: query.error.message });

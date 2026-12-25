@@ -12,3 +12,9 @@ Keep imported structured-log builders fail-closed instead of recursively interpr
 Keep callable provenance separate from ordinary data provenance. A conditional choice or `bind` around an imported function must lose approval, not lose its imported origin; treating every result of an imported function as a callable alias instead misclassifies normal data processing.
 
 **Why:** Blanket rejection of all nested unknown calls also rejects numeric conversions, parsed string normalization, and arrays processed with approved sanitizers. A call's result and a reference to that call's implementation require different checks. At the structured-fields boundary itself, reject an unresolved call rather than assuming it is safe.
+
+Apply lexical binding checks to imported sanitizer trust as well as local helper returns; a shadowing parameter must never inherit the approval of an import.
+
+**Why:** Fixing only local function resolution leaves a security gap: parameters have no function body to inspect, so a name-based import fallback can still approve an untrusted caller-supplied function.
+
+**How to apply:** Cover structured builders and text sanitizers together, and verify that the actual outer import remains approved outside the shadowing scope.

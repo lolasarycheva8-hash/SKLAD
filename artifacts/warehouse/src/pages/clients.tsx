@@ -60,15 +60,12 @@ function getDeleteClientError(error: unknown): {
   blockingSites: BlockingSites | null;
 } {
   const fallback = error instanceof Error ? error.message : "Не удалось удалить клиента";
-  if (typeof error !== "object" || error === null || !("data" in error)) {
-    return { message: fallback, blockingSites: null };
-  }
-  const data = error.data;
+  const details = extractApiError(error);
+  const message = details?.message ?? fallback;
+  const data = details?.data;
   if (typeof data !== "object" || data === null) {
-    return { message: fallback, blockingSites: null };
+    return { message, blockingSites: null };
   }
-  const message =
-    "error" in data && typeof data.error === "string" ? data.error : fallback;
   const raw = "blockingSites" in data ? data.blockingSites : null;
   if (
     typeof raw !== "object" ||

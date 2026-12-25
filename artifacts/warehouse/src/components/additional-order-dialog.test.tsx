@@ -1,6 +1,6 @@
 import * as React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Delivery } from "@workspace/api-client-react";
 
 const { mutateAsync, toast } = vi.hoisted(() => ({
@@ -13,6 +13,7 @@ vi.mock("@workspace/api-client-react", () => ({
     data: [
       { id: "type-pallet", name: "Палета" },
       { id: "type-box", name: "Коробка" },
+      ...["закрытие", "открывашка", "отмывка"].map(name => ({ id: name, name })),
     ],
     isError: false,
   }),
@@ -158,6 +159,8 @@ const delivery: Delivery = {
   rescheduledFromDate: null,
   rescheduledBy: null,
   rescheduledAt: null,
+  additionalOrderStatus: null,
+  confirmReason: null,
   photosCount: 0,
   createdAt: "2026-01-01T00:00:00.000Z",
   archivedAt: null,
@@ -169,8 +172,23 @@ const delivery: Delivery = {
 };
 
 describe("additional order dialog", () => {
+  afterEach(cleanup);
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it.each(["закрытие", "открывашка", "отмывка"])("сохраняет %s без выбора продукции и без скопированных товаров", async (type) => {
+    mutateAsync.mockResolvedValueOnce({ orderId: "order-service", deliveryId: "delivery-service" });
+    const onSuccess = vi.fn();
+    render(<AdditionalOrderDialog delivery={delivery} open onCancel={vi.fn()} onSuccess={onSuccess} />);
+    fireEvent.change(screen.getByTestId("select-additional-order-delivery-type"), { target: { value: type } });
+    fireEvent.click(screen.getByTestId("button-continue-additional-order"));
+    expect(screen.queryByTestId("input-additional-order-item-quantity-0")).toBeNull();
+    fireEvent.click(screen.getByTestId("button-save-additional-order"));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    expect(mutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ deliveryType: type, items: [] }),
+    }));
   });
 
   it("selects type first, retries with the same UUID, and cancel never mutates", async () => {
@@ -191,7 +209,7 @@ describe("additional order dialog", () => {
 
     expect(screen.queryByTestId("input-additional-order-item-quantity-0")).toBeNull();
     fireEvent.change(screen.getByTestId("select-additional-order-delivery-type"), {
-      target: { value: "Палета" },
+      target: { value: delivery.deliveryType },
     });
     fireEvent.click(screen.getByTestId("button-continue-additional-order"));
     expect(
