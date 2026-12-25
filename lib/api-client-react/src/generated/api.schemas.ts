@@ -1065,6 +1065,7 @@ export interface InvoicePayer {
   legalName: string;
   /** @nullable */
   inn: string | null;
+  deliveryBilledSeparately: boolean;
 }
 
 export interface InvoicePayerUpdateInput {
@@ -1075,6 +1076,7 @@ export interface InvoicePayerUpdateInput {
    * @pattern ^[0-9]{0,12}$
    */
   inn?: string | null;
+  deliveryBilledSeparately?: boolean;
 }
 
 export interface InvoiceSettings {
@@ -1191,6 +1193,10 @@ export interface InvoicePreviewDelivery {
   items: InvoicePreviewItem[];
   goodsAmount: number;
   pointKey: string;
+  /** @nullable */
+  goodsInvoice: string | null;
+  /** @nullable */
+  serviceInvoice: string | null;
 }
 
 export interface InvoicePreview {
@@ -1201,6 +1207,8 @@ export interface InvoicePreview {
   deliveryTypes: string[];
   /** @minimum 0 */
   deliveryPoints: number;
+  /** @minimum 0 */
+  freeServicePoints: number;
   /** @minimum 0 */
   additionalOrderCount: number;
   /** @minimum 0 */
@@ -1258,6 +1266,8 @@ export interface InvoiceRequestDelivery {
   actualDate: string;
   deliveryType: string;
   actStatus: InvoiceRequestDeliveryActStatus;
+  goods: boolean;
+  service: boolean;
 }
 
 export type InvoiceRequestStatus =
@@ -1311,8 +1321,9 @@ export const InvoiceRequestInputActMode = {
 
 export interface InvoiceRequestInput {
   payerId: string;
+  withDelivery: boolean;
   /** @minItems 1 */
-  deliveryIds: string[];
+  deliveryIds?: string[];
   /** @minLength 1 */
   periodLabel: string;
   periodStart: string;
@@ -1320,7 +1331,7 @@ export interface InvoiceRequestInput {
   invoiceDate: string;
   /** @nullable */
   branch?: string | null;
-  deliveryTypes?: string[];
+  deliveryTypes: string[];
   comment: string;
   actMode: InvoiceRequestInputActMode;
 }

@@ -11,4 +11,5 @@ export interface InvoicePayer {
   legalName: string;
   /** @nullable */
   inn: string | null;
+  deliveryBilledSeparately: boolean;
 }

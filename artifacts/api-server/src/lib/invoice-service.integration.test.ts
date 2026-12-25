@@ -173,6 +173,7 @@ test("Stage A invoices snapshot card prices, count points once, lock, and releas
       invoiceDate: "2026-12-24",
       branch: "Тестовый куст",
       deliveryTypes: ["доп.заказ"],
+      withDelivery: true,
       comment: "Проверка",
       actMode: "all" as const,
     };
@@ -278,6 +279,45 @@ test("Stage A invoices snapshot card prices, count points once, lock, and releas
       );
     assert.equal(activeLinks.length, 2);
     assert.equal((await getInvoiceRequest(invoice.id)).cancelReason, "Проверка возврата доставок");
+
+    // Раздельный резерв: товар по доставке, услуга по точке и только один раз.
+    await cancelInvoiceRequest(reissued.id, "Делим на два счёта");
+    const goodsOnly = await createInvoiceRequest({ ...input, withDelivery: false }, user.id);
+    created.invoiceIds.push(goodsOnly.id);
+    assert.equal(goodsOnly.total, 786);
+    assert.equal(goodsOnly.deliveryPointCount, 0);
+    // Куст теста свой, поэтому чужие точки в счёт не попадают.
+    const serviceInput = { ...input, deliveryTypes: [], deliveryIds: undefined };
+    const serviceOnly = await createInvoiceRequest(serviceInput, user.id);
+    created.invoiceIds.push(serviceOnly.id);
+    const ownService = serviceOnly.deliveries.filter((row) => row.siteId === site.id);
+    assert.equal(ownService.length, 1);
+    assert.equal(ownService[0].service, true);
+    assert.equal(ownService[0].goods, false);
+    await assert.rejects(
+      createInvoiceRequest(serviceInput, user.id),
+      (error: unknown) => error instanceof InvoiceServiceError && error.status === 409,
+    );
+    const held = await previewInvoiceDeliveries({
+      dateFrom: "2026-12-01",
+      dateTo: "2026-12-20",
+      actMode: "all",
+    });
+    for (const row of held.deliveries.filter((item) => created.deliveryIds.includes(item.id))) {
+      assert.ok(row.goodsInvoice);
+      assert.ok(row.serviceInvoice);
+    }
+    // Отмена освобождает только то, что держала эта заявка.
+    await cancelInvoiceRequest(serviceOnly.id, "Только услуга");
+    const freed = await previewInvoiceDeliveries({
+      dateFrom: "2026-12-01",
+      dateTo: "2026-12-20",
+      actMode: "all",
+    });
+    for (const row of freed.deliveries.filter((item) => created.deliveryIds.includes(item.id))) {
+      assert.ok(row.goodsInvoice);
+      assert.equal(row.serviceInvoice, null);
+    }
   } finally {
     if (created.invoiceIds.length) {
       await db

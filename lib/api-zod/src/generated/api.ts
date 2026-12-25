@@ -6274,6 +6274,7 @@ export const ListInvoicePayersResponseItem = zod.object({
   id: zod.string().uuid(),
   legalName: zod.string(),
   inn: zod.string().nullable(),
+  deliveryBilledSeparately: zod.boolean(),
 });
 export const ListInvoicePayersResponse = zod.array(
   ListInvoicePayersResponseItem,
@@ -6291,12 +6292,14 @@ export const updateInvoicePayerBodyInnRegExp = new RegExp("^[0-9]{0,12}$");
 export const UpdateInvoicePayerBody = zod.object({
   legalName: zod.string().min(1).optional(),
   inn: zod.string().regex(updateInvoicePayerBodyInnRegExp).nullish(),
+  deliveryBilledSeparately: zod.boolean().optional(),
 });
 
 export const UpdateInvoicePayerResponse = zod.object({
   id: zod.string().uuid(),
   legalName: zod.string(),
   inn: zod.string().nullable(),
+  deliveryBilledSeparately: zod.boolean(),
 });
 
 /**
@@ -6413,6 +6416,8 @@ export const previewInvoicesResponseSettingsDeliveryPricePerPointMin = 0;
 
 export const previewInvoicesResponseDeliveryPointsMin = 0;
 
+export const previewInvoicesResponseFreeServicePointsMin = 0;
+
 export const previewInvoicesResponseAdditionalOrderCountMin = 0;
 
 export const previewInvoicesResponseAdditionalOrderAmountMin = 0;
@@ -6459,6 +6464,8 @@ export const PreviewInvoicesResponse = zod.object({
       ),
       goodsAmount: zod.number(),
       pointKey: zod.string(),
+      goodsInvoice: zod.string().nullable(),
+      serviceInvoice: zod.string().nullable(),
     }),
   ),
   payers: zod.array(
@@ -6466,11 +6473,15 @@ export const PreviewInvoicesResponse = zod.object({
       id: zod.string().uuid(),
       legalName: zod.string(),
       inn: zod.string().nullable(),
+      deliveryBilledSeparately: zod.boolean(),
     }),
   ),
   branches: zod.array(zod.string()),
   deliveryTypes: zod.array(zod.string()),
   deliveryPoints: zod.number().min(previewInvoicesResponseDeliveryPointsMin),
+  freeServicePoints: zod
+    .number()
+    .min(previewInvoicesResponseFreeServicePointsMin),
   additionalOrderCount: zod
     .number()
     .min(previewInvoicesResponseAdditionalOrderCountMin),
@@ -6557,6 +6568,8 @@ export const ListInvoicesResponseItem = zod.object({
       actualDate: zod.coerce.date(),
       deliveryType: zod.string(),
       actStatus: zod.enum(["none", "pending", "approved"]),
+      goods: zod.boolean(),
+      service: zod.boolean(),
     }),
   ),
 });
@@ -6568,13 +6581,14 @@ export const ListInvoicesResponse = zod.array(ListInvoicesResponseItem);
 
 export const CreateInvoiceBody = zod.object({
   payerId: zod.string().uuid(),
-  deliveryIds: zod.array(zod.string().uuid()).min(1),
+  withDelivery: zod.boolean(),
+  deliveryIds: zod.array(zod.string().uuid()).min(1).optional(),
   periodLabel: zod.string().min(1),
   periodStart: zod.coerce.date(),
   periodEnd: zod.coerce.date(),
   invoiceDate: zod.coerce.date(),
   branch: zod.string().nullish(),
-  deliveryTypes: zod.array(zod.string()).optional(),
+  deliveryTypes: zod.array(zod.string()),
   comment: zod.string(),
   actMode: zod.enum(["with_act", "approved", "all"]),
 });
@@ -6635,6 +6649,8 @@ export const CreateInvoiceResponse = zod.object({
       actualDate: zod.coerce.date(),
       deliveryType: zod.string(),
       actStatus: zod.enum(["none", "pending", "approved"]),
+      goods: zod.boolean(),
+      service: zod.boolean(),
     }),
   ),
 });
@@ -6700,6 +6716,8 @@ export const GetInvoiceResponse = zod.object({
       actualDate: zod.coerce.date(),
       deliveryType: zod.string(),
       actStatus: zod.enum(["none", "pending", "approved"]),
+      goods: zod.boolean(),
+      service: zod.boolean(),
     }),
   ),
 });
@@ -6805,6 +6823,8 @@ export const UpdateInvoiceResponse = zod.object({
       actualDate: zod.coerce.date(),
       deliveryType: zod.string(),
       actStatus: zod.enum(["none", "pending", "approved"]),
+      goods: zod.boolean(),
+      service: zod.boolean(),
     }),
   ),
 });
@@ -6872,6 +6892,8 @@ export const SubmitInvoiceResponse = zod.object({
       actualDate: zod.coerce.date(),
       deliveryType: zod.string(),
       actStatus: zod.enum(["none", "pending", "approved"]),
+      goods: zod.boolean(),
+      service: zod.boolean(),
     }),
   ),
 });
@@ -6943,6 +6965,8 @@ export const CancelInvoiceResponse = zod.object({
       actualDate: zod.coerce.date(),
       deliveryType: zod.string(),
       actStatus: zod.enum(["none", "pending", "approved"]),
+      goods: zod.boolean(),
+      service: zod.boolean(),
     }),
   ),
 });

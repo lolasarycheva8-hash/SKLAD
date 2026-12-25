@@ -15,7 +15,14 @@ export function makeInvoiceSheet(request: InvoiceRequest): XLSX.WorkSheet {
   const rowVatTotal =
     request.lines.reduce((sum, line) => sum + Math.round(line.vatAmount * 100), 0) /
     100;
-  const shops = [...new Set(request.deliveries.map((delivery) => delivery.siteName))].join(", ");
+  // По строке на каждую точку услуги доставки.
+  const points = request.deliveries
+    .filter((delivery) => delivery.service)
+    .sort(
+      (a, b) =>
+        a.actualDate.localeCompare(b.actualDate) ||
+        a.siteName.localeCompare(b.siteName, "ru", { numeric: true }),
+    );
   const total = (label: string, value: number) => ["", "", "", "", "", "", label, value];
   const rows: (string | number)[][] = [
     ["", "Счет на оплату № ", "", "", "", "", ""],
@@ -48,11 +55,22 @@ export function makeInvoiceSheet(request: InvoiceRequest): XLSX.WorkSheet {
     ["", "Период", request.periodLabel],
     ["", "Дата счёта", dateRu(request.invoiceDate)],
     ["", "Комментарий", request.comment],
-    ["", "Магазины", shops],
+    ...(points.length
+      ? [
+          [],
+          ["", "№", "Магазины", "Дата факта"],
+          ...points.map((point, index) => [
+            "",
+            index + 1,
+            point.siteName,
+            point.actualDate.slice(0, 10).split("-").reverse().join("."),
+          ]),
+        ]
+      : []),
   ];
   const sheet = XLSX.utils.aoa_to_sheet(rows);
-  sheet["!cols"] = [8.43, 12.5, 53.4, 9, 8.43, 11, 14, 14].map((wch) => ({ wch }));
-  sheet["!merges"] = ["B1:G2", "C5:G5", "C6:G6", `C${rows.length}:G${rows.length}`].map((ref) =>
+  sheet["!cols"] = [8.43, 12.5, 53.4, 11, 8.43, 11, 14, 14].map((wch) => ({ wch }));
+  sheet["!merges"] = ["B1:G2", "C5:G5", "C6:G6"].map((ref) =>
     XLSX.utils.decode_range(ref),
   );
   return sheet;
@@ -93,6 +111,7 @@ const STYLES: [number, number, number, string?, boolean?][] = [
   [3, 0, 0, "right"], // 14 подпись итога
   [3, 0, 4, "right"], // 15 итог
   [2, 0, 0, "left", true], // 16 текст под таблицей
+  [0, 4, 0, "center"], // 17 дата в списке магазинов
 ];
 
 function stylesXml(): string {
@@ -115,6 +134,12 @@ function cellStyle(column: string, row: number, lineCount: number): number {
   if (row >= lastLineRow + 2 && row <= lastLineRow + 4) {
     return column === "G" ? 14 : column === "H" ? 15 : 0;
   }
+  // Пустая, период, дата, комментарий — затем пустая, шапка списка и точки.
+  const listHeaderRow = lastLineRow + 10;
+  if (row === listHeaderRow) return column === "B" ? 5 : column === "D" ? 7 : column === "C" ? 6 : 0;
+  if (row > listHeaderRow) {
+    return ({ B: 8, C: 9, D: 17 } as Record<string, number>)[column] ?? 0;
+  }
   return row > lastLineRow + 4 ? 16 : 0;
 }
 
@@ -129,9 +154,21 @@ export function buildInvoiceFile(requests: InvoiceRequest[]): Uint8Array {
     entry.size = content.length;
   };
   replace("/xl/styles.xml", stylesXml);
+  // Печать: вся ширина на одну страницу, по высоте — сколько нужно.
+  const fitToWidth = (xml: string) =>
+    xml
+      .replace(/<sheetPr[^>]*\/>|<sheetPr[^>]*>.*?<\/sheetPr>/, "")
+      .replace(/<pageMargins [^>]*\/>|<pageSetup [^>]*\/>/g, "")
+      .replace(/(<worksheet[^>]*>)/, '$1<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>')
+      // pageMargins и pageSetup по схеме стоят до ignoredErrors.
+      .replace(
+        /<ignoredErrors|<\/worksheet>/,
+        (tail) =>
+          `<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/>${tail}`,
+      );
   requests.forEach((request, index) => {
     replace(`/xl/worksheets/sheet${index + 1}.xml`, (xml) =>
-      xml.replace(/<c r="([A-Z]+)(\d+)"(?: s="\d+")?/g, (_match, column: string, row: string) =>
+      fitToWidth(xml).replace(/<c r="([A-Z]+)(\d+)"(?: s="\d+")?/g, (_match, column: string, row: string) =>
         `<c r="${column}${row}" s="${cellStyle(column, Number(row), request.lines.length)}"`,
       ),
     );
@@ -139,11 +176,27 @@ export function buildInvoiceFile(requests: InvoiceRequest[]): Uint8Array {
   return new Uint8Array(XLSX.CFB.write(zip, { fileType: "zip", type: "array" }) as ArrayLike<number>);
 }
 
+// «МИКА допы», «МИКА доставка», «БАСТИОН абон + доставка».
+function sheetTitle(request: InvoiceRequest): string {
+  const payer = request.payerName.replace(/^ООО\s+|\s+ООО$/g, "");
+  const types = [
+    ...new Set(
+      request.deliveries
+        .filter((delivery) => delivery.goods)
+        .map((delivery) =>
+          /^доп/i.test(delivery.deliveryType) ? "допы" : delivery.deliveryType,
+        ),
+    ),
+  ].join(", ");
+  const service = request.deliveries.some((delivery) => delivery.service);
+  const kind = [types, service ? "доставка" : ""].filter(Boolean).join(" + ");
+  return `${payer} ${kind || "счёт"}`;
+}
+
 function safeSheetName(request: InvoiceRequest, index: number, used: Set<string>) {
   const base =
-    `${request.payerName} ${request.deliveryTypes.join(" ") || "Счёт"}`
-      .replace(/[\\/?*[\]:]/g, " ")
-      .slice(0, 31) || `Заявка ${index + 1}`;
+    sheetTitle(request).replace(/[\\/?*[\]:]/g, " ").slice(0, 31) ||
+    `Заявка ${index + 1}`;
   let name = base;
   let suffix = 2;
   while (used.has(name)) {

@@ -31,4 +31,8 @@ export interface InvoicePreviewDelivery {
   items: InvoicePreviewItem[];
   goodsAmount: number;
   pointKey: string;
+  /** @nullable */
+  goodsInvoice: string | null;
+  /** @nullable */
+  serviceInvoice: string | null;
 }

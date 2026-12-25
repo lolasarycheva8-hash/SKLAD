@@ -211,6 +211,7 @@ function bulkSiteItem(
     manager: "Тестовый менеджер bulk",
     director: "Тестовый руководитель bulk",
     project: "Тестовый проект bulk",
+    deliveryType: "коробочка",
     ...overrides,
   };
 }
@@ -420,6 +421,7 @@ before(async () => {
       manager: "Тестовый менеджер",
       director: "Тестовый руководитель",
       project: "Тестовый проект",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   siteId = site.id;
@@ -733,6 +735,7 @@ test("creating a site derives its display name from clientId", async () => {
       manager: "Тестовый менеджер",
       director: "Тестовый руководитель",
       project: "Тестовый проект",
+      deliveryType: "коробочка",
     }),
   });
   assert.equal(response.status, 201);
@@ -758,6 +761,7 @@ test("site creation permissions allow only admins and logisticians with sites ac
     manager: "Тестовый менеджер прав создания",
     director: "Тестовый руководитель прав создания",
     project: "Тестовый проект прав создания",
+    deliveryType: "коробочка",
   });
 
   try {
@@ -858,6 +862,7 @@ test("site creation returns 400 without a partial insert when its driver is dele
         manager: "Менеджер неудачного создания",
         director: "Руководитель неудачного создания",
         project: "Проект неудачного создания",
+        deliveryType: "коробочка",
         driverUserId: driver.id,
       }),
     });
@@ -919,6 +924,7 @@ test("site update returns 400 without partial changes when its driver is deleted
       manager: "Менеджер до гонки",
       director: "Руководитель до гонки",
       project: "Проект до гонки",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(site.id);
@@ -989,6 +995,7 @@ test("site creation rejects a legacy client name without clientId", async () => 
       manager: "Тестовый менеджер",
       director: "Тестовый руководитель",
       project: "Тестовый проект",
+      deliveryType: "коробочка",
     }),
   });
   assert.equal(response.status, 400);
@@ -1024,6 +1031,7 @@ test("bulk site import rejects a missing clientId without partial writes", async
           manager: "Тестовый менеджер",
           director: "Тестовый руководитель",
           project: "Тестовый проект",
+          deliveryType: "коробочка",
         },
         {
           name: `Неверная строка импорта ${randomUUID()}`,
@@ -1032,6 +1040,7 @@ test("bulk site import rejects a missing clientId without partial writes", async
           manager: "Тестовый менеджер",
           director: "Тестовый руководитель",
           project: "Тестовый проект",
+          deliveryType: "коробочка",
         },
       ],
     }),
@@ -1124,6 +1133,7 @@ test("bulk site import logs a database reference lookup failure without creating
       manager: "Менеджер до сбоя",
       director: "Руководитель до сбоя",
       project: "Проект до сбоя",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(existingSite.id);
@@ -1177,6 +1187,7 @@ test("bulk site import logs a client lookup failure without creating or updating
       manager: "Менеджер до сбоя чтения клиентов",
       director: "Руководитель до сбоя чтения клиентов",
       project: "Проект до сбоя чтения клиентов",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(existingSite.id);
@@ -1234,6 +1245,7 @@ test("bulk site import logs a second client batch failure without partial update
       manager: "Исходный менеджер",
       director: "Исходный руководитель",
       project: "Исходный проект",
+      deliveryType: "коробочка",
     }))).returning();
     createdSiteIds.push(...existing.map((site) => site.id));
     const items = clients.map((client, index) => {
@@ -1305,6 +1317,7 @@ test("bulk site import logs a delivery type lookup failure after reading trade n
       manager: "Менеджер до сбоя чтения типов поставки",
       director: "Руководитель до сбоя чтения типов поставки",
       project: "Проект до сбоя чтения типов поставки",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(existingSite.id);
@@ -1502,6 +1515,7 @@ test("bulk site import renames strictly by id without creating a duplicate and p
       manager: "Старый менеджер",
       director: "Старый руководитель",
       project: "Старый проект",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(existing.id);
@@ -1594,6 +1608,7 @@ test("bulk site import returns conflict on rename to another site's name and rol
         manager: "Исходный менеджер",
         director: "Исходный руководитель",
         project: "Исходный проект",
+        deliveryType: "коробочка",
       })),
     )
     .returning({ id: sitesTable.id, name: sitesTable.name });
@@ -1636,6 +1651,7 @@ test("bulk site import rejects an explicit and name-only row targeting the same 
       manager: "Исходный менеджер",
       director: "Исходный руководитель",
       project: "Исходный проект",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(existing.id);
@@ -1683,6 +1699,7 @@ test("bulk site import resolves name-only rows against the pre-write snapshot", 
       manager: "Исходный менеджер",
       director: "Исходный руководитель",
       project: "Исходный проект",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(existing.id);
@@ -1764,6 +1781,7 @@ test("bulk site import resolves repeated and different driver names in one query
           manager: "Тестовый менеджер",
           director: "Тестовый руководитель",
           project: "Тестовый проект",
+          deliveryType: "коробочка",
           ...(assignedDriverIds[index]
             ? { driverUserId: assignedDriverIds[index] }
             : {}),
@@ -1932,6 +1950,7 @@ test("bulk site import returns 400 and rolls back all writes when its driver is 
       manager: "Менеджер до неудачного импорта",
       director: "Руководитель до неудачного импорта",
       project: "Проект до неудачного импорта",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(existingSite.id);
@@ -1956,6 +1975,7 @@ test("bulk site import returns 400 and rolls back all writes when its driver is 
     manager: "Менеджер импорта",
     director: "Руководитель импорта",
     project: "Проект импорта",
+    deliveryType: "коробочка",
     ...(name === invalidDriverSiteName ? { driverUserId: driver.id } : {}),
   }));
 
@@ -2038,6 +2058,7 @@ test("bulk site import keeps input order with a repeated client and mixed insert
       manager: "Старый менеджер",
       director: "Старый руководитель",
       project: "Старый проект",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(existingSite.id);
@@ -2051,6 +2072,7 @@ test("bulk site import keeps input order with a repeated client and mixed insert
       manager: "Менеджер нового объекта",
       director: "Руководитель нового объекта",
       project: "Проект нового объекта",
+      deliveryType: "коробочка",
     },
     {
       name: existingSiteName,
@@ -2060,6 +2082,7 @@ test("bulk site import keeps input order with a repeated client and mixed insert
       manager: "Обновлённый менеджер",
       director: "Обновлённый руководитель",
       project: "Обновлённый проект",
+      deliveryType: "коробочка",
     },
   ];
   beginBulkImportLogCapture();
@@ -2156,6 +2179,7 @@ test("bulk site import resolves reference data and writes rows in bounded batche
         manager: "Старый менеджер",
         director: "Старый руководитель",
         project: "Старый проект",
+        deliveryType: "коробочка",
       })),
     )
     .returning({ id: sitesTable.id });
@@ -2286,6 +2310,7 @@ test("bulk site import rolls back an earlier insert when a later database write 
           manager: "Тестовый менеджер",
           director: "Тестовый руководитель",
           project: "Тестовый проект",
+          deliveryType: "коробочка",
         })),
       }),
     });
@@ -2368,6 +2393,7 @@ test("bulk site import rolls back writes when response preparation fails", async
             manager: "Тестовый менеджер",
             director: "Тестовый руководитель",
             project: "Тестовый проект",
+            deliveryType: "коробочка",
             driverUserId: driver.id,
           },
         ],
@@ -2516,6 +2542,7 @@ test("bulk site import restores an updated site when response preparation fails"
             managerContact: "Новый контакт после импорта",
             director: "Новый руководитель после импорта",
             project: "Новый проект после импорта",
+            deliveryType: "коробочка",
             driverUserId: driver.id,
           },
         ],
@@ -2673,6 +2700,7 @@ test("bulk site import rolls back an earlier update when a later database write 
             managerContact: "Новый контакт",
             director: "Новый руководитель",
             project: "Новый проект",
+            deliveryType: "коробочка",
           },
           ...fillerSiteNames.map((name) => ({
             name,
@@ -2682,6 +2710,7 @@ test("bulk site import rolls back an earlier update when a later database write 
             manager: "Промежуточный менеджер",
             director: "Промежуточный руководитель",
             project: "Промежуточный проект",
+            deliveryType: "коробочка",
           })),
           {
             name: failingSiteName,
@@ -2691,6 +2720,7 @@ test("bulk site import rolls back an earlier update when a later database write 
             manager: "Тестовый менеджер",
             director: "Тестовый руководитель",
             project: "Тестовый проект",
+            deliveryType: "коробочка",
           },
         ],
       }),
@@ -2797,6 +2827,7 @@ test("bulk site import rolls back an earlier insert when a later update fails", 
             manager: "Менеджер нового объекта",
             director: "Руководитель нового объекта",
             project: "Проект нового объекта",
+            deliveryType: "коробочка",
           },
           {
             name: existingSiteName,
@@ -2807,6 +2838,7 @@ test("bulk site import rolls back an earlier insert when a later update fails", 
             managerContact: "Новый контакт",
             director: "Новый руководитель",
             project: "Новый проект",
+            deliveryType: "коробочка",
           },
         ],
       }),
@@ -3044,6 +3076,7 @@ test("site POST, PATCH and bulk preserve an exact historical client name", async
       manager: "Тестовый менеджер",
       director: "Тестовый руководитель",
       project: "Тестовый проект",
+      deliveryType: "коробочка",
     }),
   });
   assert.equal(postResponse.status, 201);
@@ -3063,6 +3096,7 @@ test("site POST, PATCH and bulk preserve an exact historical client name", async
           manager: "Тестовый менеджер",
           director: "Тестовый руководитель",
           project: "Тестовый проект",
+          deliveryType: "коробочка",
         },
       ],
     }),
@@ -3082,6 +3116,7 @@ test("site POST, PATCH and bulk preserve an exact historical client name", async
       manager: "Тестовый менеджер",
       director: "Тестовый руководитель",
       project: "Тестовый проект",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(patchTarget.id);
@@ -3150,6 +3185,7 @@ test("site writes derive display name from clientId while search uses PostgreSQL
           manager: "Тестовый менеджер",
           director: "Тестовый руководитель",
           project: "Тестовый проект",
+          deliveryType: "коробочка",
         },
       ],
     }),
@@ -3195,6 +3231,7 @@ test("client list and delete count a linked site by stable id", async () => {
       manager: "Тестовый менеджер",
       director: "Тестовый руководитель",
       project: "Тестовый проект",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(site.id);
@@ -3327,6 +3364,7 @@ test("site creation waits for client deletion and cannot preserve the deleted cl
         manager: "Тестовый менеджер",
         director: "Тестовый руководитель",
         project: "Тестовый проект",
+        deliveryType: "коробочка",
       }),
     }).then((response) => {
       createSettled = true;
@@ -3401,6 +3439,7 @@ test("site update waits for target client deletion and cannot preserve the delet
       manager: "Тестовый менеджер",
       director: "Тестовый руководитель",
       project: "Тестовый проект",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(raceSite.id);
@@ -3538,6 +3577,7 @@ test("client deletion waits for site creation and returns a conflict after it co
         manager: "Тестовый менеджер",
         director: "Тестовый руководитель",
         project: "Тестовый проект",
+        deliveryType: "коробочка",
       }),
     });
     await siteInserted;
@@ -3717,6 +3757,7 @@ test("target client deletion waits for a written site client change and preserve
     manager: "Тестовый менеджер",
     director: "Тестовый руководитель",
     project: "Тестовый проект",
+    deliveryType: "коробочка",
   }).returning({ id: sitesTable.id });
   createdSiteIds.push(site.id);
 

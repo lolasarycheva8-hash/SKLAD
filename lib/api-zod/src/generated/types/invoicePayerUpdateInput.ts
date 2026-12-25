@@ -14,4 +14,5 @@ export interface InvoicePayerUpdateInput {
    * @pattern ^[0-9]{0,12}$
    */
   inn?: string | null;
+  deliveryBilledSeparately?: boolean;
 }

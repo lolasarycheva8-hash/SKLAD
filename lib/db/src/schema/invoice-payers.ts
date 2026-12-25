@@ -14,6 +14,7 @@ export const invoicePayersTable = pgTable("invoice_payers", {
   id: uuid("id").primaryKey().defaultRandom(),
   legalName: text("legal_name").notNull().unique(),
   inn: text("inn"),
+  deliveryBilledSeparately: boolean("delivery_billed_separately").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()

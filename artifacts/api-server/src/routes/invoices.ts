@@ -61,19 +61,23 @@ const router: IRouter = Router();
 router.use("/invoice-payers", requireInvoiceAccess);
 router.use("/invoices", requireInvoiceAccess);
 
+function isReservationConflict(error: unknown): boolean {
+  return [
+    "invoice_request_deliveries_active_goods_uq",
+    "invoice_request_deliveries_active_service_uq",
+  ].some((constraint) =>
+    isPostgresConstraintError(error, { code: "23505", constraint }),
+  );
+}
+
 function respondWithServiceError(res: Response, error: unknown): boolean {
   if (error instanceof InvoiceServiceError) {
     res.status(error.status).json({ error: error.message });
     return true;
   }
-  if (
-    isPostgresConstraintError(error, {
-      code: "23505",
-      constraint: "invoice_request_deliveries_active_delivery_uq",
-    })
-  ) {
+  if (isReservationConflict(error)) {
     res.status(409).json({
-      error: "Доставка уже входит в другую неотменённую заявку",
+      error: "Товар или услуга доставки уже входят в другую неотменённую заявку",
     });
     return true;
   }
@@ -224,31 +228,16 @@ router.post(
       res.status(401).json({ error: "Unauthorized" });
       return;
     }
-    try {
-      const result = await createInvoiceRequest(
-        {
-          ...body.data,
-          periodStart: invoiceDateOnly(body.data.periodStart),
-          periodEnd: invoiceDateOnly(body.data.periodEnd),
-          invoiceDate: invoiceDateOnly(body.data.invoiceDate),
-        },
-        user.id,
-      );
-      res.status(201).json(CreateInvoiceResponse.parse(result));
-    } catch (error) {
-      if (
-        isPostgresConstraintError(error, {
-          code: "23505",
-          constraint: "invoice_request_deliveries_active_delivery_uq",
-        })
-      ) {
-        res.status(409).json({
-          error: "Доставка уже входит в другую неотменённую заявку",
-        });
-        return;
-      }
-      throw error;
-    }
+    const result = await createInvoiceRequest(
+      {
+        ...body.data,
+        periodStart: invoiceDateOnly(body.data.periodStart),
+        periodEnd: invoiceDateOnly(body.data.periodEnd),
+        invoiceDate: invoiceDateOnly(body.data.invoiceDate),
+      },
+      user.id,
+    );
+    res.status(201).json(CreateInvoiceResponse.parse(result));
   }),
 );
 

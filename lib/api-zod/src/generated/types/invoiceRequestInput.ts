@@ -9,8 +9,9 @@ import type { InvoiceRequestInputActMode } from "./invoiceRequestInputActMode";
 
 export interface InvoiceRequestInput {
   payerId: string;
+  withDelivery: boolean;
   /** @minItems 1 */
-  deliveryIds: string[];
+  deliveryIds?: string[];
   /** @minLength 1 */
   periodLabel: string;
   periodStart: Date;
@@ -18,7 +19,7 @@ export interface InvoiceRequestInput {
   invoiceDate: Date;
   /** @nullable */
   branch?: string | null;
-  deliveryTypes?: string[];
+  deliveryTypes: string[];
   comment: string;
   actMode: InvoiceRequestInputActMode;
 }

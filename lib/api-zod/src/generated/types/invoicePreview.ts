@@ -18,6 +18,8 @@ export interface InvoicePreview {
   /** @minimum 0 */
   deliveryPoints: number;
   /** @minimum 0 */
+  freeServicePoints: number;
+  /** @minimum 0 */
   additionalOrderCount: number;
   /** @minimum 0 */
   additionalOrderAmount: number;

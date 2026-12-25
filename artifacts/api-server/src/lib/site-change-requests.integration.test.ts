@@ -360,6 +360,7 @@ test("логист с правом на объекты напрямую изме
     manager: "Менеджер объекта логиста",
     director: "Руководитель объекта логиста",
     project: "Проект объекта логиста",
+    deliveryType,
   });
   assert.equal(createdSiteResponse.status, 201);
   const createdSite = (await createdSiteResponse.json()) as { id: string };

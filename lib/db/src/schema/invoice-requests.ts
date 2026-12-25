@@ -1,4 +1,5 @@
 import {
+  boolean,
   date,
   index,
   integer,
@@ -124,13 +125,19 @@ export const invoiceRequestDeliveriesTable = pgTable(
     actStatus: text("act_status", { enum: ["none", "pending", "approved"] })
       .notNull()
       .default("none"),
+    // Что именно держит строка: товар этой доставки и/или услугу доставки за точку.
+    goods: boolean("goods").notNull().default(true),
+    service: boolean("service").notNull().default(false),
     releasedAt: timestamp("released_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex("invoice_request_deliveries_active_delivery_uq")
+    uniqueIndex("invoice_request_deliveries_active_goods_uq")
       .on(table.deliveryId)
-      .where(sql`${table.releasedAt} is null`),
+      .where(sql`${table.releasedAt} is null and ${table.goods}`),
+    uniqueIndex("invoice_request_deliveries_active_service_uq")
+      .on(table.siteId, table.actualDate)
+      .where(sql`${table.releasedAt} is null and ${table.service}`),
     index("invoice_request_deliveries_request_idx").on(table.invoiceRequestId),
   ],
 );

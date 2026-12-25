@@ -24,6 +24,7 @@ import { CloseSiteDialog } from "@/components/close-site-dialog";
 import {
   useReopenSite,
   useListTradeNames,
+  useListDeliveryTypes,
   useListDrivers,
   useListOrderClientLookup,
 } from "@workspace/api-client-react";
@@ -51,6 +52,7 @@ type FormState = {
   project: string;
   driverUserId: string;
   serviceMode: ServiceMode;
+  deliveryType: string;
   features: string;
 };
 
@@ -62,6 +64,7 @@ export default function SiteDetail() {
   const { canEdit, isAdmin } = usePermissions();
   const canEditSites = canEdit("sites");
   const { data: tradeNames } = useListTradeNames();
+  const { data: deliveryTypes } = useListDeliveryTypes();
   const { data: drivers = [] } = useListDrivers();
   const { data: clients = [] } = useListOrderClientLookup();
   const {
@@ -91,6 +94,7 @@ export default function SiteDetail() {
         project: site.project,
         driverUserId: site.driverUserId ?? "",
         serviceMode: siteServiceMode(site),
+        deliveryType: site.deliveryType ?? "",
         features: site.features,
       });
     }
@@ -158,7 +162,9 @@ export default function SiteDetail() {
     const storeCode = form.storeCode.trim() || null;
     const storeCodeChange =
       storeCode !== (site.storeCode ?? null) ? { storeCode } : {};
-    updateSite.mutate({ id: params.id, data: { ...values, ...storeCodeChange, features: form.features } });
+    // Пустой тип не отправляем: объект без типа можно сохранить, не стирая ничего.
+    const typeChange = form.deliveryType ? { deliveryType: form.deliveryType } : {};
+    updateSite.mutate({ id: params.id, data: { ...values, ...storeCodeChange, ...typeChange, features: form.features } });
   }
 
   if (isLoading || !site || !form) {
@@ -427,6 +433,25 @@ export default function SiteDetail() {
               <div className="space-y-2">
                 <Label>Формат обслуживания</Label>
                 <SiteServiceModeSelect value={form.serviceMode} onChange={serviceMode => setForm({ ...form, serviceMode })} disabled={!canEditSites} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="deliveryType">Тип поставки</Label>
+                <select
+                  id="deliveryType"
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50"
+                  value={form.deliveryType ?? ""}
+                  disabled={!canEditSites}
+                  onChange={(event) => {
+                    const deliveryType = event.target.value;
+                    setForm((current) => current && { ...current, deliveryType });
+                  }}
+                  data-testid="select-site-delivery-type"
+                >
+                  <option value="" disabled>Не указан</option>
+                  {(deliveryTypes ?? []).map((type) => (
+                    <option key={type.id} value={type.name}>{type.name}</option>
+                  ))}
+                </select>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="storeCode">Код магазина</Label>

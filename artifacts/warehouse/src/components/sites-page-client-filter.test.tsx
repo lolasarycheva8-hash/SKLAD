@@ -63,7 +63,7 @@ vi.mock("@workspace/api-client-react", async (importOriginal) => {
       return mutation();
     },
     useGetLegacyDriverAssignments: () => ({ data: [] }),
-    useListDeliveryTypes: () => ({ data: [] }),
+    useListDeliveryTypes: () => ({ data: [{ id: "delivery-type-1", name: "коробочка" }] }),
     useListDrivers: () => ({ data: [], refetch: vi.fn().mockResolvedValue({ data: [], isError: false }) }),
     useListOrderClientLookup: () => ({
       data: [{ id: "client-1", name: "Первый клиент" }],
@@ -532,11 +532,17 @@ it("при создании отправляет обрезанные значе
     ),
   );
 
+  // Без типа поставки объект не создаётся.
+  fireEvent.submit(screen.getByTestId("button-submit-site").closest("form")!);
+  expect(mocks.createSite).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByTestId("select-site-delivery-type"), { target: { value: "коробочка" } });
+
   fireEvent.submit(screen.getByTestId("button-submit-site").closest("form")!);
   expect(mocks.createSite).toHaveBeenCalledWith({
     data: expect.objectContaining({
       branch: "Новый куст",
       customer: "Название из API",
+      deliveryType: "коробочка",
     }),
   });
 });

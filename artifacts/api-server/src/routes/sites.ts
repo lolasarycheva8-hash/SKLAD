@@ -500,6 +500,10 @@ router.post("/sites", requirePermission("sites"), async (req, res): Promise<void
     return;
   }
 
+  if (!(parsed.data.deliveryType ?? "").trim()) {
+    res.status(400).json({ error: "Выберите тип поставки объекта" });
+    return;
+  }
   const unknownTypes = await findUnknownDeliveryTypes([
     parsed.data.deliveryType ?? "",
   ]);
@@ -787,6 +791,23 @@ router.post("/sites/bulk", requireAdmin, async (req, res): Promise<void> => {
         const sitesByInputIndex: Array<
           typeof sitesTable.$inferSelect | undefined
         > = new Array(resolvedItems.length);
+        // Пустая ячейка не стирает уже заданный тип; без типа объект не сохраняется.
+        const resultingDeliveryType = (
+          item: (typeof parsed.data.items)[number],
+        ) =>
+          (item.deliveryType ?? "").trim() ||
+          ((item.id ? existingSitesById.get(item.id) : existingSitesByName.get(item.name))
+            ?.deliveryType ?? "").trim();
+        const untyped = resolvedItems
+          .filter(({ item }) => !resultingDeliveryType(item))
+          .map(({ item }) => item.name);
+        if (untyped.length) {
+          return {
+            error: `Не указан тип поставки у объектов (${untyped.length}): ${untyped.slice(0, 10).join(", ")}${untyped.length > 10 ? "…" : ""}. Заполните колонку «Тип поставки».`,
+            status: 400 as const,
+          };
+        }
+
         const valuesFor = (
           item: (typeof parsed.data.items)[number],
           client: { id: string; name: string },
@@ -806,7 +827,7 @@ router.post("/sites/bulk", requireAdmin, async (req, res): Promise<void> => {
           director: item.director,
           project: item.project,
           driverUserId: item.driverUserId ?? null,
-          deliveryType: (item.deliveryType ?? (item.id ? existingSitesById.get(item.id) : existingSitesByName.get(item.name))?.deliveryType ?? "").trim(),
+          deliveryType: resultingDeliveryType(item),
           serviceMode: item.serviceMode ?? (item.id ? existingSitesById.get(item.id) : existingSitesByName.get(item.name))?.serviceMode ?? null,
           features: (item.features ?? "").trim(),
         });

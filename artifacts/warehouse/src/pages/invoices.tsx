@@ -25,7 +25,8 @@ import type {
 } from "@workspace/api-client-react";
 import { usePermissions } from "@/hooks/use-permissions";
 
-const RESERVED_REASON = "уже входит в заявку";
+const isAdditionalType = (type: string) => /^доп(?:олнительный)?[.\s-]*заказ/i.test(type.trim());
+const holderText = (invoice: string | null) => invoice ? `в заявке №${invoice}` : "свободно";
 const invoiceNumber = (id: string) => id.slice(0, 8).toUpperCase();
 function groupByReason<T extends { blockerReason?: string | null }>(rows: T[]): [string, T[]][] {
   const groups = new Map<string, T[]>();
@@ -93,6 +94,10 @@ export function InvoicesPage() {
   const [picked, setPicked] = useState<string[]>([]);
   const [showExcluded, setShowExcluded] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
+  const [dialogPayerId, setDialogPayerId] = useState("");
+  const [dialogTypes, setDialogTypes] = useState<string[]>([]);
+  // null — галочка «с доставкой» стоит по правилу плательщика.
+  const [deliveryChoice, setDeliveryChoice] = useState<boolean | null>(null);
   const [comment, setComment] = useState("");
   const [periodLabel, setPeriodLabel] = useState("Декабрь 2026");
   const [invoiceDate, setInvoiceDate] = useState("2026-12-31");
@@ -123,27 +128,46 @@ export function InvoicesPage() {
     });
   }, [settings.data]);
 
-  const activeIds = useMemo(() => new Set((requests.data || []).filter((request) => request.status !== "cancelled").flatMap((request) => request.deliveries.map((delivery) => delivery.deliveryId))), [requests.data]);
   const rows = preview.data?.deliveries || [];
-  const excluded = rows.filter((row) => !row.eligible || activeIds.has(row.id));
-  const available = rows.filter((row) => row.eligible && !activeIds.has(row.id));
-  const selectedRows = available.filter((row) => picked.includes(row.id));
+  const price = preview.data?.settings.deliveryPricePerPoint ?? 1000;
+  const excluded = rows.filter((row) => !row.eligible || (!!row.goodsInvoice && !!row.serviceInvoice));
+  const available = rows.filter((row) => row.eligible && (!row.goodsInvoice || !row.serviceInvoice));
+  const goodsFree = available.filter((row) => !row.goodsInvoice);
+  const selectedRows = goodsFree.filter((row) => picked.includes(row.id));
   const selectedPayer = selectedRows[0]?.payerId || "";
   const mixedPayer = selectedRows.some((row) => row.payerId !== selectedPayer);
-  const reserved = excluded.filter((row) => activeIds.has(row.id) || row.blockerReason === RESERVED_REASON);
-  const dataErrors = excluded.filter((row) => !reserved.includes(row));
-  const payerParams: PreviewInvoicesParams = { dateFrom, dateTo, actMode, ...(selectedPayer ? { payerId: selectedPayer } : {}) };
-  const payerPreview = usePreviewInvoices(payerParams, { query: { queryKey: getPreviewInvoicesQueryKey(payerParams), enabled: showCreate && !!selectedPayer } });
-  const payerMissed = (payerPreview.data?.deliveries || []).filter((row) => !row.eligible && !activeIds.has(row.id) && row.blockerReason !== RESERVED_REASON);
-  const selectedServicePoints = new Set(selectedRows.map((delivery) => delivery.pointKey));
+  const reserved = excluded.filter((row) => row.eligible);
+  const dataErrors = excluded.filter((row) => !row.eligible);
   const firstDeliveryByPoint = new Map<string, string>();
-  selectedRows.forEach((delivery) => {
-    if (!firstDeliveryByPoint.has(delivery.pointKey)) {
+  available.forEach((delivery) => {
+    if (!delivery.serviceInvoice && !firstDeliveryByPoint.has(delivery.pointKey)) {
       firstDeliveryByPoint.set(delivery.pointKey, delivery.id);
     }
   });
-  const selectedTotal = selectedRows.reduce((sum, delivery) => sum + delivery.goodsAmount, 0)
-    + selectedServicePoints.size * (preview.data?.settings.deliveryPricePerPoint ?? 1000);
+
+  const payerParams: PreviewInvoicesParams = { dateFrom, dateTo, actMode, ...(branch ? { branch } : {}), ...(dialogPayerId ? { payerId: dialogPayerId } : {}) };
+  const payerPreview = usePreviewInvoices(payerParams, { query: { queryKey: getPreviewInvoicesQueryKey(payerParams), enabled: showCreate && !!dialogPayerId } });
+  const payerRows = payerPreview.data?.deliveries || [];
+  const payerMissed = payerRows.filter((row) => !row.eligible);
+  const dialogPayer = payers.data?.find((payer) => payer.id === dialogPayerId);
+  const payerTypes = [...new Set(payerRows.filter((row) => row.eligible && !row.goodsInvoice).map((row) => row.deliveryType))].sort((a, b) => a.localeCompare(b, "ru"));
+  const chosenTypes = dialogTypes.filter((type) => payerTypes.includes(type));
+  const withDelivery = deliveryChoice ?? (!chosenTypes.length
+    || (!dialogPayer?.deliveryBilledSeparately && chosenTypes.some((type) => !isAdditionalType(type))));
+  const pickedIds = dialogPayerId === selectedPayer ? selectedRows.map((row) => row.id) : [];
+  const goodsRows = payerRows.filter((row) => row.eligible && !row.goodsInvoice
+    && chosenTypes.includes(row.deliveryType) && (!pickedIds.length || pickedIds.includes(row.id)));
+  const servicePoints = new Set(!withDelivery ? [] : (chosenTypes.length ? goodsRows : payerRows.filter((row) => row.eligible))
+    .filter((row) => !row.serviceInvoice).map((row) => row.pointKey));
+  const goodsSum = goodsRows.reduce((sum, row) => sum + row.goodsAmount, 0);
+  const dialogTotal = goodsSum + servicePoints.size * price;
+  const openCreate = () => {
+    setDialogPayerId(selectedPayer || payerId);
+    setDialogTypes([...new Set(selectedRows.map((row) => row.deliveryType))]);
+    setDeliveryChoice(null);
+    createInvoice.reset();
+    setShowCreate(true);
+  };
   const refreshInvoices = () => {
     void queryClient.invalidateQueries({ queryKey: getPreviewInvoicesQueryKey() });
     void queryClient.invalidateQueries({ queryKey: getListInvoicesQueryKey() });
@@ -153,11 +177,11 @@ export function InvoicesPage() {
     void queryClient.invalidateQueries({ queryKey: getPreviewInvoicesQueryKey() });
   };
   const doCreate = () => {
-    if (!selectedPayer || mixedPayer || !selectedRows.length) return;
+    if (!dialogPayerId) return;
     createInvoice.mutate({ data: {
-      payerId: selectedPayer, deliveryIds: selectedRows.map((row) => row.id), periodLabel,
-      periodStart: dateFrom, periodEnd: dateTo, invoiceDate, branch: branch || null,
-      deliveryTypes, comment, actMode,
+      payerId: dialogPayerId, deliveryTypes: chosenTypes, withDelivery,
+      ...(chosenTypes.length && pickedIds.length ? { deliveryIds: goodsRows.map((row) => row.id) } : {}),
+      periodLabel, periodStart: dateFrom, periodEnd: dateTo, invoiceDate, branch: branch || null, comment, actMode,
     } }, { onSuccess: (request) => {
       refreshInvoices(); setPicked([]); setShowCreate(false); setNotice("Черновик создан"); setLocation(`/invoices/${request.id}`);
     } });
@@ -180,7 +204,7 @@ export function InvoicesPage() {
     {tab === "registry" ? <>
       <section className="grid gap-3 sm:grid-cols-3" aria-label="Сводка по выставлению">
         <div className="rounded-xl border border-border bg-card p-4"><div className="text-xs text-muted-foreground">Найдено доставок</div><div className="mt-1 font-mono text-2xl font-semibold" data-testid="metric-deliveries">{rows.length}</div><div className="mt-1 text-xs text-muted-foreground">Факт с 01.12.2026 · не архивные</div></div>
-        <div className="rounded-xl border border-border bg-card p-4"><div className="text-xs text-muted-foreground">Уникальных точек</div><div className="mt-1 font-mono text-2xl font-semibold" data-testid="metric-points">{preview.data?.deliveryPoints ?? "—"}</div><div className="mt-1 text-xs text-muted-foreground">Объект + дата факта</div></div>
+        <div className="rounded-xl border border-border bg-card p-4"><div className="text-xs text-muted-foreground">Точек со свободной услугой</div><div className="mt-1 font-mono text-2xl font-semibold" data-testid="metric-points">{preview.data?.freeServicePoints ?? "—"}</div><div className="mt-1 text-xs text-muted-foreground">Точка — объект + дата факта</div></div>
         <div className="rounded-xl border border-border bg-card p-4"><div className="text-xs text-muted-foreground">Сумма выделения</div><div className="mt-1 font-mono text-2xl font-semibold" data-testid="metric-additional-total">{rub(preview.data?.additionalOrderAmount || 0)}</div><div className="mt-1 text-xs text-muted-foreground">Допзаказы по цене карточки товара</div></div>
       </section>
 
@@ -209,14 +233,14 @@ export function InvoicesPage() {
           </details>) : <p className="px-4 py-4 text-sm text-muted-foreground">Ошибок в данных нет.</p>}
           {reserved.length > 0 && <details className="bg-card/60" data-testid="group-excluded-reserved">
             <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-muted-foreground">Уже в заявках (не ошибка) — {reserved.length}</summary>
-            <div className="max-h-80 divide-y divide-border overflow-auto">{reserved.map((delivery) => <div key={delivery.id} className="px-4 py-2 text-sm"><b>{delivery.siteName}</b><span className="ml-2 text-muted-foreground">{delivery.clientName} · {dateRu(delivery.actualDate)}</span></div>)}</div>
+            <div className="max-h-80 divide-y divide-border overflow-auto">{reserved.map((delivery) => <div key={delivery.id} className="px-4 py-2 text-sm"><b>{delivery.siteName}</b><span className="ml-2 text-muted-foreground">{delivery.clientName} · {dateRu(delivery.actualDate)} · товар {holderText(delivery.goodsInvoice)} · услуга {holderText(delivery.serviceInvoice)}</span></div>)}</div>
           </details>}
         </section>}
         <section className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
           <div className="flex flex-col justify-between gap-3 border-b border-border px-4 py-3 sm:flex-row sm:items-center">
-            <div><h2 className="font-semibold">Доставки к выставлению</h2><p className="mt-0.5 text-xs text-muted-foreground">Выберите строки одного плательщика для черновика</p></div>
+            <div><h2 className="font-semibold">Доставки к выставлению</h2><p className="mt-0.5 text-xs text-muted-foreground">Отметьте строки, если товар нужен не весь</p></div>
             <div className="flex flex-wrap items-center gap-2">
-              <button onClick={() => setPicked(available.filter((row) => !payerId || row.payerId === payerId).map((row) => row.id))} className="text-xs font-semibold text-primary" data-testid="button-select-eligible">Выбрать доступные</button>
+              <button onClick={() => setPicked(goodsFree.filter((row) => !payerId || row.payerId === payerId).map((row) => row.id))} className="text-xs font-semibold text-primary" data-testid="button-select-eligible">Выбрать доступные</button>
               <button onClick={() => setPicked([])} className="text-xs text-muted-foreground" data-testid="button-clear-selection">Снять выбор</button>
               <button onClick={() => requests.data?.length && downloadInvoiceRequests(requests.data.filter((request) => request.status !== "cancelled"))} disabled={!requests.data?.some((request) => request.status !== "cancelled")} className={`${button} border border-border bg-card`} data-testid="button-export-invoices"><FileSpreadsheet size={15} /> Книга заявок</button>
             </div>
@@ -224,25 +248,26 @@ export function InvoicesPage() {
           {preview.isFetching && !preview.isLoading && <div className="h-0.5 animate-pulse bg-primary" />}
           {available.length === 0 ? <div className="px-6 py-12 text-center" data-testid="empty-invoice-deliveries"><div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-muted text-muted-foreground"><BadgeCheck /></div><h3 className="font-semibold">Нет доставок для выставления</h3><p className="mt-1 text-sm text-muted-foreground">Попробуйте изменить период или фильтры.</p></div> :
             <div className="overflow-x-auto"><table className="invoice-table w-full min-w-[950px] text-left text-sm" data-testid="table-invoice-deliveries">
-              <thead className="bg-muted/55 text-muted-foreground"><tr><th className="w-10 px-4 py-3"><input aria-label="Выбрать все" type="checkbox" checked={available.length > 0 && available.every((row) => picked.includes(row.id))} onChange={(e) => setPicked(e.target.checked ? available.map((row) => row.id) : [])} data-testid="checkbox-select-all-deliveries" /></th><th className="px-3 py-3">Доставка / объект</th><th className="px-3 py-3">Плательщик</th><th className="px-3 py-3">Факт</th><th className="px-3 py-3">Куст / водитель</th><th className="px-3 py-3">Тип / акт</th><th className="px-4 py-3 text-right">Сумма</th></tr></thead>
+              <thead className="bg-muted/55 text-muted-foreground"><tr><th className="w-10 px-4 py-3"><input aria-label="Выбрать все" type="checkbox" checked={goodsFree.length > 0 && goodsFree.every((row) => picked.includes(row.id))} onChange={(e) => setPicked(e.target.checked ? goodsFree.map((row) => row.id) : [])} data-testid="checkbox-select-all-deliveries" /></th><th className="px-3 py-3">Доставка / объект</th><th className="px-3 py-3">Плательщик</th><th className="px-3 py-3">Факт</th><th className="px-3 py-3">Куст / водитель</th><th className="px-3 py-3">Тип / акт</th><th className="px-3 py-3">Товар / услуга</th><th className="px-4 py-3 text-right">Свободно на сумму</th></tr></thead>
               <tbody>{available.map((delivery) => <tr key={delivery.id} data-testid={`row-invoice-delivery-${delivery.id}`}>
-                <td className="px-4 py-3"><input type="checkbox" aria-label={`Выбрать доставку ${delivery.siteName}`} checked={picked.includes(delivery.id)} onChange={(e) => setPicked((old) => e.target.checked ? [...old, delivery.id] : old.filter((id) => id !== delivery.id))} data-testid={`checkbox-delivery-${delivery.id}`} /></td>
+                <td className="px-4 py-3"><input type="checkbox" aria-label={`Выбрать доставку ${delivery.siteName}`} disabled={!!delivery.goodsInvoice} checked={!delivery.goodsInvoice && picked.includes(delivery.id)} onChange={(e) => setPicked((old) => e.target.checked ? [...old, delivery.id] : old.filter((id) => id !== delivery.id))} data-testid={`checkbox-delivery-${delivery.id}`} /></td>
                 <td className="px-3 py-3"><div className="font-semibold">{delivery.siteName}{delivery.additionalOrder && <span className="ml-2 rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-orange-900">Допзаказ</span>}</div><div className="text-xs text-muted-foreground">{delivery.address} · {delivery.clientName}</div>{delivery.items?.length > 0 && <div className="mt-1 text-[11px] text-muted-foreground">{delivery.items.slice(0, 2).map((item) => <ProductPriceLabel key={item.productId} item={item} />).reduce((acc, item) => <>{acc}, {item}</>, <></>)}{delivery.items.length > 2 ? ` +${delivery.items.length - 2}` : ""}</div>}</td>
                 <td className="px-3 py-3">{delivery.payerName || <span className="text-destructive">Не назначен</span>}</td>
                 <td className="whitespace-nowrap px-3 py-3 font-mono text-xs">{dateRu(delivery.actualDate)}</td>
                 <td className="px-3 py-3"><div>{delivery.branch}</div><div className="text-xs text-muted-foreground">{delivery.driver || "—"}</div></td>
                 <td className="px-3 py-3"><div>{delivery.deliveryType}</div><div className="text-xs text-muted-foreground">Акт: {delivery.actStatus === "approved" ? "согласован" : delivery.actStatus === "pending" ? "на проверке" : "нет"}</div></td>
-                 <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-medium">{rub(delivery.goodsAmount + (firstDeliveryByPoint.get(delivery.pointKey) === delivery.id ? (preview.data?.settings.deliveryPricePerPoint ?? 1000) : 0))}</td>
+                 <td className="whitespace-nowrap px-3 py-3 text-xs" data-testid={`status-delivery-${delivery.id}`}><div>Товар: {holderText(delivery.goodsInvoice)}</div><div>Услуга: {holderText(delivery.serviceInvoice)}</div></td>
+                <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-medium">{rub((delivery.goodsInvoice ? 0 : delivery.goodsAmount) + (firstDeliveryByPoint.get(delivery.pointKey) === delivery.id ? price : 0))}</td>
               </tr>)}</tbody>
             </table></div>}
           <div className="flex flex-col justify-between gap-3 border-t border-border bg-muted/25 px-4 py-3 sm:flex-row sm:items-center">
-            <div className="text-sm"><span className="font-semibold">{selectedRows.length}</span> выбрано <span className="mx-2 text-border">/</span><span className="invoice-mono font-semibold">{rub(selectedTotal)}</span>{selectedServicePoints.size > 0 && <span className="ml-2 text-xs text-muted-foreground">доставка: {selectedServicePoints.size} точ. × {rub(preview.data?.settings.deliveryPricePerPoint ?? 1000)}</span>}{mixedPayer && <span className="ml-2 text-destructive">Выберите доставки одного плательщика</span>}</div>
-            <button onClick={() => setShowCreate(true)} disabled={!selectedRows.length || mixedPayer} className={`${button} bg-primary text-primary-foreground hover:bg-primary/90`} data-testid="button-create-invoice-draft"><Plus size={16} /> Создать черновик</button>
+            <div className="text-sm"><span className="font-semibold">{selectedRows.length}</span> отмечено<span className="ml-2 text-xs text-muted-foreground">свободных услуг за период: {preview.data?.freeServicePoints ?? 0}</span>{mixedPayer && <span className="ml-2 text-destructive">Выберите доставки одного плательщика</span>}</div>
+            <button onClick={openCreate} disabled={mixedPayer} className={`${button} bg-primary text-primary-foreground hover:bg-primary/90`} data-testid="button-create-invoice-draft"><Plus size={16} /> Сформировать счёт</button>
           </div>
         </section>
         <section className="overflow-hidden rounded-xl border border-border bg-card">
           <div className="flex items-center gap-2 border-b border-border px-4 py-3"><FileText size={16} className="text-primary" /><h2 className="font-semibold">Заявки на счёт</h2><span className="ml-auto text-xs text-muted-foreground">{requests.data?.length || 0} записей</span></div>
-          {!requests.data?.length ? <p className="px-4 py-8 text-center text-sm text-muted-foreground">Заявок пока нет.</p> : <div className="divide-y divide-border">{requests.data.map((request) => <button key={request.id} onClick={() => setLocation(`/invoices/${request.id}`)} className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left hover:bg-muted/35" data-testid={`link-invoice-request-${request.id}`}><div><div className="font-semibold">№{invoiceNumber(request.id)} · {request.payerName} <span className="ml-1 font-mono text-xs text-muted-foreground">{request.periodLabel}</span></div><div className="mt-1 text-xs text-muted-foreground">{request.deliveryPointCount} точек · {dateRu(request.invoiceDate)} · {request.deliveryTypes.join(", ") || "Счёт"}</div></div><div className="flex items-center gap-3"><span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${statusClass[request.status]}`}>{statusText[request.status]}</span><span className="invoice-mono font-semibold">{rub(request.total)}</span></div></button>)}</div>}
+          {!requests.data?.length ? <p className="px-4 py-8 text-center text-sm text-muted-foreground">Заявок пока нет.</p> : <div className="divide-y divide-border">{requests.data.map((request) => <button key={request.id} onClick={() => setLocation(`/invoices/${request.id}`)} className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left hover:bg-muted/35" data-testid={`link-invoice-request-${request.id}`}><div><div className="font-semibold">№{invoiceNumber(request.id)} · {request.payerName} <span className="ml-1 font-mono text-xs text-muted-foreground">{request.periodLabel}</span></div><div className="mt-1 text-xs text-muted-foreground">{request.deliveryPointCount} точек доставки · {dateRu(request.invoiceDate)} · {request.deliveryTypes.join(", ") || "Счёт"}</div></div><div className="flex items-center gap-3"><span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${statusClass[request.status]}`}>{statusText[request.status]}</span><span className="invoice-mono font-semibold">{rub(request.total)}</span></div></button>)}</div>}
         </section>
         <section className="overflow-hidden rounded-xl border border-amber-300 bg-amber-50/60">
           <div className="flex items-center gap-2 border-b border-amber-200 px-4 py-3"><AlertTriangle size={16} className="text-amber-800" /><h2 className="font-semibold text-amber-950">Проблемные заказы: месяц 0026 / 0027 или без месяца</h2></div>
@@ -250,23 +275,28 @@ export function InvoicesPage() {
         </section>
       </>}
       {showCreate && <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/40 p-0 sm:items-center sm:p-4" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowCreate(false); }}>
-        <div role="dialog" aria-modal="true" aria-labelledby="create-invoice-title" className="w-full max-w-xl rounded-t-2xl border border-border bg-card p-5 shadow-2xl sm:rounded-2xl invoice-enter" data-testid="dialog-create-invoice">
-          <div className="flex items-start justify-between"><div><p className="text-[11px] font-bold uppercase tracking-[.14em] text-primary">Новый документ</p><h2 id="create-invoice-title" className="mt-1 text-xl font-bold">Черновик счёта</h2></div><button onClick={() => setShowCreate(false)} aria-label="Закрыть" data-testid="button-close-create"><X size={18} /></button></div>
+        <div role="dialog" aria-modal="true" aria-labelledby="create-invoice-title" className="max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-t-2xl border border-border bg-card p-5 shadow-2xl sm:rounded-2xl invoice-enter" data-testid="dialog-create-invoice">
+          <div className="flex items-start justify-between"><div><p className="text-[11px] font-bold uppercase tracking-[.14em] text-primary">Новый документ</p><h2 id="create-invoice-title" className="mt-1 text-xl font-bold">Сформировать счёт</h2></div><button onClick={() => setShowCreate(false)} aria-label="Закрыть" data-testid="button-close-create"><X size={18} /></button></div>
           <div className="mt-5 grid gap-3 sm:grid-cols-2">
-            <label className="sm:col-span-2"><span className={label}>Плательщик</span><div className={`${field} flex items-center bg-muted/40`}>{payers.data?.find((payer) => payer.id === selectedPayer)?.legalName || selectedRows[0]?.payerName || "Не назначен"}</div></label>
+            <label className="sm:col-span-2"><span className={label}>Плательщик</span><select className={field} value={dialogPayerId} onChange={(e) => { setDialogPayerId(e.target.value); setDialogTypes([]); setDeliveryChoice(null); }} data-testid="select-dialog-payer"><option value="">Выберите плательщика…</option>{(payers.data || []).map((payer) => <option key={payer.id} value={payer.id}>{payer.legalName}</option>)}</select></label>
+            <fieldset className="sm:col-span-2"><legend className={label}>Товар: типы поставки (можно ни одного)</legend>
+              <div className="flex max-h-28 flex-wrap gap-x-4 gap-y-1 overflow-y-auto">{payerTypes.map((type) => <label key={type} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={chosenTypes.includes(type)} onChange={(e) => { setDialogTypes(e.target.checked ? [...chosenTypes, type] : chosenTypes.filter((item) => item !== type)); setDeliveryChoice(null); }} data-testid={`checkbox-dialog-type-${type}`} />{type}</label>)}{!payerTypes.length && <span className="text-sm text-muted-foreground">Свободного товара нет</span>}</div>
+              {pickedIds.length > 0 && <p className="mt-1 text-xs text-muted-foreground">Товар берётся только из отмеченных строк: {pickedIds.length}.</p>}
+            </fieldset>
+            <label className="flex items-center gap-2 text-sm font-medium sm:col-span-2"><input type="checkbox" checked={withDelivery} onChange={(e) => setDeliveryChoice(e.target.checked)} data-testid="checkbox-with-delivery" /> С доставкой{dialogPayer?.deliveryBilledSeparately && <span className="text-xs font-normal text-muted-foreground">(этому плательщику доставка отдельным счётом)</span>}</label>
             <label><span className={label}>Период — название</span><input className={field} value={periodLabel} onChange={(e) => setPeriodLabel(e.target.value)} data-testid="input-invoice-period-label" /></label>
             <label><span className={label}>Дата счёта</span><input className={field} type="date" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} data-testid="input-invoice-date" /></label>
             <label className="sm:col-span-2"><span className={label}>Комментарий</span><textarea className="min-h-20 w-full rounded-lg border border-border bg-card p-3 text-sm outline-none focus:border-primary" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Комментарий для счёта" data-testid="input-invoice-comment" /></label>
           </div>
-          <div className="mt-4 flex items-center justify-between rounded-lg bg-muted/55 p-3 text-sm"><span>{selectedRows.length} доставок · {new Set(selectedRows.map((row) => row.pointKey)).size} точек</span><b className="invoice-mono">{rub(selectedTotal)}</b></div>
+          <div className="mt-4 flex items-center justify-between gap-3 rounded-lg bg-muted/55 p-3 text-sm" data-testid="status-create-summary"><span>Товар: {goodsRows.length} доставок, {rub(goodsSum)} · доставка: {servicePoints.size} точ. × {rub(price)}</span><b className="invoice-mono">{rub(dialogTotal)}</b></div>
           <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" data-testid="status-payer-missed">
             {payerPreview.isFetching ? "Проверяю, что не попало в счёт…" : payerPreview.isError ? "Не удалось проверить, что не попало в счёт." : payerMissed.length ? <>
               <b>Не попали в счёт по этому плательщику за период: {payerMissed.length}</b>
               <ul className="mt-1 list-disc pl-5">{groupByReason(payerMissed).map(([reason, list]) => <li key={reason}>{reason} — {list.length}</li>)}</ul>
             </> : "Все доставки этого плательщика за период проходят в счёт."}
           </div>
-          {createInvoice.isError && <p className="mt-3 text-sm text-destructive" role="alert" data-testid="error-create-invoice">Черновик не создан. Проверьте выбранные доставки и повторите.</p>}
-          <div className="mt-5 flex justify-end gap-2"><button className={`${button} border border-border bg-card`} onClick={() => setShowCreate(false)} data-testid="button-cancel-create">Назад</button><button className={`${button} bg-primary text-primary-foreground`} disabled={createInvoice.isPending || !periodLabel.trim()} onClick={doCreate} data-testid="button-confirm-create">{createInvoice.isPending ? <LoaderCircle size={16} className="animate-spin" /> : <Plus size={16} />} Создать черновик</button></div>
+          {createInvoice.isError && <p className="mt-3 text-sm text-destructive" role="alert" data-testid="error-create-invoice">Черновик не создан. {(createInvoice.error as { data?: { error?: string } } | null)?.data?.error ?? "Проверьте выбор и повторите."}</p>}
+          <div className="mt-5 flex justify-end gap-2"><button className={`${button} border border-border bg-card`} onClick={() => setShowCreate(false)} data-testid="button-cancel-create">Назад</button><button className={`${button} bg-primary text-primary-foreground`} disabled={createInvoice.isPending || payerPreview.isFetching || !periodLabel.trim() || !dialogPayerId || dialogTotal <= 0} onClick={doCreate} data-testid="button-confirm-create">{createInvoice.isPending ? <LoaderCircle size={16} className="animate-spin" /> : <Plus size={16} />} Создать черновик</button></div>
         </div>
       </div>}
     </> : <PayerManagement
@@ -297,7 +327,7 @@ function PayerManagement(props: {
   payerLoading: boolean; payerError: boolean; onRetry: () => void; saveError: boolean;
   search: string; setSearch: (value: string) => void;
   draftSettings: { accountingSince: string; deliveryPricePerPoint: string }; setDraftSettings: (value: { accountingSince: string; deliveryPricePerPoint: string }) => void;
-  onPayerSave: (id: string, data: { legalName?: string; inn?: string }) => void;
+  onPayerSave: (id: string, data: { legalName?: string; inn?: string; deliveryBilledSeparately?: boolean }) => void;
   onAssignmentsSave: (
     assignments: { scope: "client" | "site"; targetId: string; payerId: string | null }[],
     onSuccess?: () => void,
@@ -456,7 +486,7 @@ function PayerManagement(props: {
         const isEditing = editing === payer.id;
         return <div key={payer.id} className="grid gap-2 px-4 py-3 sm:grid-cols-[1fr_190px_auto] sm:items-center" data-testid={`row-invoice-payer-${payer.id}`}>
           <div>{isEditing ? <input className={field} value={value.legalName} onChange={(e) => setPayerDraft({ ...payerDraft, [payer.id]: { ...value, legalName: e.target.value } })} data-testid={`input-payer-name-${payer.id}`} /> : <div className="font-semibold">{payer.legalName}</div>}</div>
-          <div>{isEditing ? <input className={field} value={value.inn} onChange={(e) => setPayerDraft({ ...payerDraft, [payer.id]: { ...value, inn: e.target.value } })} placeholder="ИНН" data-testid={`input-payer-inn-${payer.id}`} /> : <span className="font-mono text-sm text-muted-foreground">ИНН {payer.inn || "не указан"}</span>}</div>
+          <div>{isEditing ? <input className={field} value={value.inn} onChange={(e) => setPayerDraft({ ...payerDraft, [payer.id]: { ...value, inn: e.target.value } })} placeholder="ИНН" data-testid={`input-payer-inn-${payer.id}`} /> : <span className="font-mono text-sm text-muted-foreground">ИНН {payer.inn || "не указан"}</span>}<label className="mt-1 flex items-center gap-2 text-xs"><input type="checkbox" checked={payer.deliveryBilledSeparately} disabled={!props.canEdit || props.saving} onChange={(e) => props.onPayerSave(payer.id, { deliveryBilledSeparately: e.target.checked })} data-testid={`checkbox-payer-separate-${payer.id}`} />доставка отдельным счётом</label></div>
           {props.canEdit && <div className="flex gap-2">{isEditing ? <><button className={`${button} bg-primary text-primary-foreground`} onClick={() => { props.onPayerSave(payer.id, { legalName: value.legalName, inn: value.inn }); setEditing(null); }} data-testid={`button-save-payer-${payer.id}`}><Save size={14} /> Сохранить</button><button className={`${button} border border-border`} onClick={() => setEditing(null)} data-testid={`button-cancel-payer-${payer.id}`}>Отмена</button></> : <button className={`${button} border border-border bg-card`} onClick={() => setEditing(payer.id)} data-testid={`button-edit-payer-${payer.id}`}>Изменить</button>}</div>}
         </div>;
       })}</div>}
@@ -613,7 +643,7 @@ export function InvoiceDetailPage() {
       </div>}
       {!editable && <div className="border-t border-border bg-muted/25 px-5 py-3 text-xs text-muted-foreground">Изменение отправленной заявки доступно только администратору и обязательно фиксируется с причиной.</div>}
       <div className="grid gap-5 border-t border-border bg-muted/15 p-5 sm:grid-cols-[1fr_280px]">
-        <div><h2 className="mb-2 text-sm font-semibold">Доставки в заявке · {request.deliveries.length}</h2><div className="max-h-52 space-y-2 overflow-auto">{request.deliveries.map((delivery) => <div key={delivery.deliveryId} className="flex flex-wrap justify-between gap-1 border-b border-border/70 pb-2 text-xs" data-testid={`row-invoice-delivery-detail-${delivery.deliveryId}`}><span className="font-medium">{delivery.siteName}<span className="ml-2 font-normal text-muted-foreground">{delivery.clientName} · {delivery.branch}</span></span><span className="text-muted-foreground">{dateRu(delivery.actualDate)} · {delivery.deliveryType}</span></div>)}</div></div>
+        <div><h2 className="mb-2 text-sm font-semibold">Доставки в заявке · {request.deliveries.length}</h2><div className="max-h-52 space-y-2 overflow-auto">{request.deliveries.map((delivery) => <div key={delivery.deliveryId} className="flex flex-wrap justify-between gap-1 border-b border-border/70 pb-2 text-xs" data-testid={`row-invoice-delivery-detail-${delivery.deliveryId}`}><span className="font-medium">{delivery.siteName}<span className="ml-2 font-normal text-muted-foreground">{delivery.clientName} · {delivery.branch}</span></span><span className="text-muted-foreground">{dateRu(delivery.actualDate)} · {delivery.deliveryType} · {[delivery.goods && "товар", delivery.service && "услуга"].filter(Boolean).join(" + ")}</span></div>)}</div></div>
          <div className="space-y-2 text-sm"><div className="flex justify-between"><span className="text-muted-foreground">Подытог</span><span className="invoice-mono">{rub(request.subtotal)}</span></div><div className="flex justify-between"><span className="text-muted-foreground">НДС по строкам</span><span className="invoice-mono">{rub(request.lines.reduce((sum, line) => sum + Math.round(line.vatAmount * 100), 0) / 100)}</span></div><div className="flex justify-between border-t border-border pt-2 text-base font-bold"><span>Всего к оплате</span><span className="invoice-mono">{rub(request.total)}</span></div><div className="pt-2 text-[11px] leading-relaxed text-muted-foreground">НДС выделяется построчно с округлением 22/122. В Excel сумма НДС отражается отдельной строкой.</div></div>
       </div>
     </section>

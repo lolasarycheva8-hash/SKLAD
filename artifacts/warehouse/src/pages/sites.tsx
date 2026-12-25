@@ -13,6 +13,7 @@ import {
   useCreateSitesBulk,
   getListSitesQueryKey,
   useListTradeNames,
+  useListDeliveryTypes,
   useListOrderClientLookup,
   useListDrivers,
   useCreateTradeName,
@@ -125,6 +126,7 @@ type FormState = {
   project: string;
   driverUserId: string;
   serviceMode: ServiceMode;
+  deliveryType: string;
   features: string;
 };
 
@@ -142,6 +144,7 @@ const EMPTY_FORM: FormState = {
   project: "",
   driverUserId: "",
   serviceMode: "monthly",
+  deliveryType: "",
   features: "",
 };
 
@@ -157,6 +160,7 @@ const TEMPLATE_HEADERS = [
   "Руководитель",
   "Проект",
   "Водитель",
+  "Тип поставки",
   "Формат обслуживания",
   "Особенности",
 ];
@@ -302,6 +306,7 @@ export default function Sites() {
     setLocation,
   ]);
 
+  const { data: deliveryTypes } = useListDeliveryTypes();
   const { data: tradeNames, isLoading: tradeNamesLoading, isError: tradeNamesError, refetch: refetchTradeNames } = useListTradeNames();
   const {
     data: siteBranches,
@@ -650,7 +655,7 @@ export default function Sites() {
     try {
       const headers = await readSheetHeaders(file);
       // «Код магазина» is optional so files made from older templates still import.
-      const missing = validateTemplateHeaders(headers, TEMPLATE_HEADERS.filter(header => header !== "Код магазина").map(header =>
+      const missing = validateTemplateHeaders(headers, TEMPLATE_HEADERS.filter(header => header !== "Код магазина" && header !== "Тип поставки").map(header =>
         header === "Формат обслуживания" && !headers.includes(header) && headers.includes("Тип поставки")
           ? "Тип поставки" : header));
       if (missing.length > 0) {
@@ -726,6 +731,7 @@ export default function Sites() {
       Водитель:
         importDriverOptions.find((driver) => driver.id === site.driverUserId)
           ?.label ?? "",
+      "Тип поставки": site.deliveryType ?? "",
       "Формат обслуживания": SERVICE_MODES[siteServiceMode(site)],
       Особенности: site.features,
     }));
@@ -790,8 +796,8 @@ export default function Sites() {
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!canEditSites || createSite.isPending) return;
-    if (!form.branch.trim() || !form.customer.trim() || !form.clientId) {
-      toast({ title: "Заполните обязательные поля", description: "Выберите куст, клиента и торговое название объекта.", variant: "destructive" });
+    if (!form.branch.trim() || !form.customer.trim() || !form.clientId || !form.deliveryType) {
+      toast({ title: "Заполните обязательные поля", description: "Выберите куст, клиента, торговое название и тип поставки.", variant: "destructive" });
       return;
     }
 
@@ -808,6 +814,7 @@ export default function Sites() {
       project: form.project,
       driverUserId: form.driverUserId || null,
       serviceMode: form.serviceMode,
+      deliveryType: form.deliveryType,
       features: form.features,
     };
 
@@ -1835,6 +1842,24 @@ export default function Sites() {
               </div>
             </div>
             <div className="space-y-2">
+              <Label htmlFor="deliveryType">Тип поставки</Label>
+              <select
+                id="deliveryType"
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50"
+                value={form.deliveryType ?? ""}
+                onChange={(event) => {
+                  const deliveryType = event.target.value;
+                  setForm((current) => ({ ...current, deliveryType }));
+                }}
+                data-testid="select-site-delivery-type"
+              >
+                <option value="" disabled>Выберите тип поставки</option>
+                {(deliveryTypes ?? []).map((type) => (
+                  <option key={type.id} value={type.name}>{type.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-2">
               <Label htmlFor="storeCode">Код магазина</Label>
               <Input
                 id="storeCode"
@@ -1858,7 +1883,7 @@ export default function Sites() {
             <DialogFooter>
               <Button
                 type="submit"
-                disabled={createSite.isPending || !form.clientId || !form.branch.trim() || !form.customer.trim()}
+                disabled={createSite.isPending || !form.clientId || !form.branch.trim() || !form.customer.trim() || !form.deliveryType}
                 data-testid="button-submit-site"
               >
                 Создать

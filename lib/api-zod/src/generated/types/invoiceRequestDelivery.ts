@@ -18,4 +18,6 @@ export interface InvoiceRequestDelivery {
   actualDate: Date;
   deliveryType: string;
   actStatus: InvoiceRequestDeliveryActStatus;
+  goods: boolean;
+  service: boolean;
 }

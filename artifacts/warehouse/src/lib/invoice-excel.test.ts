@@ -71,6 +71,8 @@ const request = {
       actualDate: "2026-12-05",
       deliveryType: "доп.заказ",
       actStatus: "approved",
+      goods: true,
+      service: true,
     },
   ],
   createdAt: "2026-12-24T00:00:00.000Z",
@@ -95,7 +97,13 @@ test("invoice workbook uses the required table and line-rounded VAT footer", () 
   const dueRow = rows.find((row) => row[6] === "Всего к оплате:");
   assert.equal(vatRow?.[7], 322.07);
   assert.equal(dueRow?.[7], 1786);
-  assert.equal(rows.find((row) => row[1] === "Магазины")?.[2], "Объект 244");
+  const listStart = rows.findIndex((row) => row[2] === "Магазины");
+  assert.deepEqual(rows[listStart + 1].slice(1), [1, "Объект 244", "05.12.2026"]);
+  const goodsOnly = makeInvoiceSheet({
+    ...request,
+    deliveries: [{ ...request.deliveries[0], service: false }],
+  });
+  assert.equal(JSON.stringify(goodsOnly).includes("Магазины"), false);
 });
 
 test("итоговый файл содержит рамки, ширины колонок и жирные итоги", () => {
@@ -106,6 +114,8 @@ test("итоговый файл содержит рамки, ширины кол
   const zip = XLSX.CFB.read(buildInvoiceFile([request]), { type: "array" });
   const xml = (path: string) => new TextDecoder().decode(new Uint8Array(XLSX.CFB.find(zip, path)!.content as ArrayLike<number>));
   assert.match(xml("/xl/styles.xml"), /style="medium"/);
+  assert.match(xml("/xl/worksheets/sheet1.xml"), /<pageSetUpPr fitToPage="1"\/>/);
+  assert.match(xml("/xl/worksheets/sheet1.xml"), /<pageSetup [^>]*fitToWidth="1" fitToHeight="0"\/>/);
   assert.match(xml("/xl/worksheets/sheet1.xml"), /<c r="B8" s="5"/);
   assert.match(xml("/xl/worksheets/sheet1.xml"), /<c r="G9" s="13"/);
   assert.match(xml("/xl/worksheets/sheet1.xml"), /<c r="H14" s="15"/);
@@ -113,7 +123,7 @@ test("итоговый файл содержит рамки, ширины кол
 
 test("multiple invoice sheets get unique names and the filename includes period and total", () => {
   const workbook = buildInvoiceWorkbook([request, request]);
-  assert.deepEqual(workbook.SheetNames, ["МИКА ООО доп.заказ", "МИКА ООО доп.заказ 2"]);
+  assert.deepEqual(workbook.SheetNames, ["МИКА допы + доставка", "МИКА допы + доставка 2"]);
   assert.equal(
     invoiceWorkbookFileName([request, request]),
     "Декабрь 2026 — 3572,00 ₽.xlsx",
