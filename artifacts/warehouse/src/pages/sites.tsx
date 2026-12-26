@@ -595,13 +595,22 @@ export default function Sites() {
     },
   });
 
+  const [importSkipped, setImportSkipped] = useState<string[]>([]);
   const createSitesBulk = useCreateSitesBulk({
     mutation: {
-      onSuccess: (data) => {
+      onSuccess: (data, variables) => {
         invalidate();
+        // Сервер возвращает только записанные объекты.
+        const written = new Set(data.map((site) => site.name));
+        const skipped = data.length < variables.data.items.length
+          ? variables.data.items.map((item) => item.name).filter((name) => !written.has(name))
+          : [];
+        setImportSkipped(skipped);
         toast({
-          title: "Импорт завершён",
-          description: `Обработано объектов: ${data.length}`,
+          title: skipped.length ? "Импорт завершён не полностью" : "Импорт завершён",
+          description: skipped.length
+            ? `Загружено объектов: ${data.length}, не загружено: ${skipped.length}. Список — на странице.`
+            : `Обработано объектов: ${data.length}`,
         });
       },
       onError: (error) => {
@@ -705,6 +714,7 @@ export default function Sites() {
         return;
       }
 
+      setImportSkipped([]);
       createSitesBulk.mutate({ data: { items } });
     } catch (error) {
       toast({
@@ -874,6 +884,19 @@ export default function Sites() {
         >
           Объекты
         </h1>
+        {importSkipped.length > 0 && (
+          <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900" data-testid="import-skipped-sites">
+            <div className="flex items-start justify-between gap-2">
+              <p>
+                <strong>Не загружены объекты: {importSkipped.length}.</strong> Заполните у них колонку «Тип поставки» и загрузите файл ещё раз. Остальные объекты загружены.
+              </p>
+              <Button variant="ghost" size="sm" onClick={() => setImportSkipped([])}>Скрыть</Button>
+            </div>
+            <ul className="max-h-40 list-disc overflow-y-auto pl-5">
+              {importSkipped.map((name, index) => <li key={index}>{name}</li>)}
+            </ul>
+          </div>
+        )}
         <div
           className={cn(
             "flex items-center justify-between",

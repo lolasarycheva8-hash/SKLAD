@@ -788,9 +788,6 @@ router.post("/sites/bulk", requireAdmin, async (req, res): Promise<void> => {
           }
         }
 
-        const sitesByInputIndex: Array<
-          typeof sitesTable.$inferSelect | undefined
-        > = new Array(resolvedItems.length);
         // Пустая ячейка не стирает уже заданный тип; без типа объект не сохраняется.
         const resultingDeliveryType = (
           item: (typeof parsed.data.items)[number],
@@ -798,15 +795,24 @@ router.post("/sites/bulk", requireAdmin, async (req, res): Promise<void> => {
           (item.deliveryType ?? "").trim() ||
           ((item.id ? existingSitesById.get(item.id) : existingSitesByName.get(item.name))
             ?.deliveryType ?? "").trim();
+        // Строки без типа пропускаются, остальные загружаются. Ответ содержит
+        // только записанные объекты: по нему интерфейс называет пропущенные.
         const untyped = resolvedItems
           .filter(({ item }) => !resultingDeliveryType(item))
           .map(({ item }) => item.name);
-        if (untyped.length) {
+        const acceptedItems = resolvedItems
+          .filter(({ item }) => resultingDeliveryType(item))
+          .map((row, index) => ({ ...row, index }));
+        if (!acceptedItems.length) {
           return {
             error: `Не указан тип поставки у объектов (${untyped.length}): ${untyped.slice(0, 10).join(", ")}${untyped.length > 10 ? "…" : ""}. Заполните колонку «Тип поставки».`,
             status: 400 as const,
           };
         }
+
+        const sitesByInputIndex: Array<
+          typeof sitesTable.$inferSelect | undefined
+        > = new Array(acceptedItems.length);
 
         const valuesFor = (
           item: (typeof parsed.data.items)[number],
@@ -832,7 +838,7 @@ router.post("/sites/bulk", requireAdmin, async (req, res): Promise<void> => {
           features: (item.features ?? "").trim(),
         });
 
-        for (const { index, item, client } of resolvedItems) {
+        for (const { index, item, client } of acceptedItems) {
           if (!item.id) continue;
           writeBatchCount += 1;
           const [site] = await tx
@@ -846,7 +852,7 @@ router.post("/sites/bulk", requireAdmin, async (req, res): Promise<void> => {
           sitesByInputIndex[index] = site;
         }
 
-        const nameUpserts = resolvedItems.filter(({ item }) => !item.id);
+        const nameUpserts = acceptedItems.filter(({ item }) => !item.id);
         for (const batch of splitBulkSiteWriteBatches(nameUpserts)) {
           writeBatchCount += 1;
           const values = batch.map(({ item, client }) =>

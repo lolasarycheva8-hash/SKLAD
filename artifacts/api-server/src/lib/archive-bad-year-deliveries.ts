@@ -1,13 +1,11 @@
 import type { Pool } from "pg";
 
-// One-time correction approved by the user on 2026-12-26: five additional
-// orders entered with year 0026/0027. Explicit ids only, never a date rule.
+// One-time correction. Only the rows whose duplicate the user confirmed on
+// 2026-12-26 (Визит 90227, МИКА Кимпхо). Never add a row by a date rule: the
+// other bad-year rows await the logistician's answer.
 export const BAD_YEAR_TARGETS = [
-  { deliveryId: "1549f45f-fae7-4569-b14f-e565dc988c40", orderId: "99700801-5247-486a-bd69-d90b32e60ffb" },
   { deliveryId: "21496e57-bd38-4cf6-aef8-34fba9aeecbd", orderId: "1fecd218-7a00-4be1-be35-025cee80b70c" },
   { deliveryId: "b456d6f6-2d9f-494e-83dd-cea77f52db16", orderId: "cd1c6caa-d86a-49d6-a91e-2e7c90a8db6c" },
-  { deliveryId: "c6545670-4d71-4d24-89f4-8946379267e5", orderId: "1671330b-5922-44a6-8556-98156d3c4918" },
-  { deliveryId: "c2d588bf-d712-4059-9c6b-4f50da79b65f", orderId: "d7d02427-5ef2-47a2-975c-be9e59cfc9ee" },
 ];
 
 // Anything that happened to the row since approval makes it ineligible.
