@@ -47,6 +47,10 @@ vi.mock("@/lib/excel-import", async (importOriginal) => ({
   exportRowsToExcel: exportRowsToExcelSpy,
 }));
 
+// Административные блоки со своими запросами проверяются отдельно.
+vi.mock("@/components/schedule-excel-update", () => ({ ScheduleExcelUpdate: () => null }));
+vi.mock("@/components/delivery-act-filename-repair", () => ({ DeliveryActFilenameRepairButton: () => null }));
+
 vi.mock("@workspace/api-client-react", () => ({
   getGetDeliveryDashboardSummaryQueryKey: () => ["delivery-dashboard"],
   getGetDashboardSummaryQueryKey: () => ["dashboard-summary"],

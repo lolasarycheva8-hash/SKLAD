@@ -2136,7 +2136,7 @@ test("конкурирующие сопоставления не разделя�
   }
 });
 
-test("логист не может массово загружать график", async () => {
+test("логист не может массово загружать фактические даты", async () => {
   actor = editor;
 
   const response = await fetch(`${baseUrl}/deliveries/bulk`, {
@@ -2146,14 +2146,19 @@ test("логист не может массово загружать графи�
       items: [
         {
           siteId,
-          driverUserId: null,
+          driverUserId: assignedDriver.id,
           plannedDate: "2026-09-16",
+          actualDate: "2026-09-16",
         },
       ],
     }),
   });
 
-  assert.equal(response.status, 403);
+  assert.equal(response.status, 400);
+  assert.match(
+    String(((await response.json()) as { error?: string }).error),
+    /без фактических и корректирующих дат/,
+  );
 });
 
 test("массовая загрузка графика требует водителя-пользователя в каждой строке", async () => {
@@ -3174,6 +3179,7 @@ test("назначенный раздел даёт только необходи
       "manager",
       "managerContact",
       "name",
+      "serviceMode",
     ]);
     const rowWithoutManagerContact = deliverySiteRows.find(
       (row) => row.id === siteWithoutManagerContact.id,

@@ -33,6 +33,10 @@ function lookupSite(id: string, name: string) {
   };
 }
 
+// Административные блоки со своими запросами проверяются отдельно.
+vi.mock("@/components/schedule-excel-update", () => ({ ScheduleExcelUpdate: () => null }));
+vi.mock("@/components/delivery-act-filename-repair", () => ({ DeliveryActFilenameRepairButton: () => null }));
+
 vi.mock("@workspace/api-client-react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@workspace/api-client-react")>();
   const mutation = () => ({ isPending: false, mutate: vi.fn(), mutateAsync: vi.fn() });

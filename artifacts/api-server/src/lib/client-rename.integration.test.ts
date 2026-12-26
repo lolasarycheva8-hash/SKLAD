@@ -749,7 +749,7 @@ test("creating a site derives its display name from clientId", async () => {
   assert.equal(created.clientId, clientId);
 });
 
-test("site creation permissions allow only admins and logisticians with sites access", async () => {
+test("site creation permissions allow admins, logisticians and managers with sites access", async () => {
   const originalRole = actor.role;
   const originalEditableSections = actor.editableSections;
   const validBody = (name: string) => ({
@@ -816,7 +816,8 @@ test("site creation permissions allow only admins and logisticians with sites ac
       headers: { "content-type": "application/json" },
       body: JSON.stringify(validBody(`Объект менеджера ${randomUUID()}`)),
     });
-    assert.equal(managerResponse.status, 403);
+    assert.equal(managerResponse.status, 201);
+    createdSiteIds.push(((await managerResponse.json()) as { id: string }).id);
 
     actor.role = "driver";
     const driverResponse = await fetch(`${baseUrl}/sites`, {
