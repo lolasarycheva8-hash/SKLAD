@@ -2,6 +2,7 @@ import { pool } from "@workspace/db";
 
 import app from "./app";
 import { backfillLegacyReviewAuthorNames } from "./lib/backfill-legacy-review-author-names";
+import { archiveBadYearDeliveries } from "./lib/archive-bad-year-deliveries";
 import { backfillAutumnOrderDeliveries } from "./lib/backfill-autumn-order-deliveries";
 import { logger } from "./lib/logger";
 import { startProductionDeliveryUploadCleanupScheduler } from "./lib/delivery-upload-cleanup-runtime";
@@ -32,6 +33,10 @@ async function main() {
   const autumnDeliveryCount = await backfillAutumnOrderDeliveries(pool);
   if (autumnDeliveryCount > 0) {
     logger.info({ count: autumnDeliveryCount }, "Backfilled approved autumn orders as undated deliveries");
+  }
+  const badYearCount = await archiveBadYearDeliveries(pool);
+  if (badYearCount > 0) {
+    logger.info({ count: badYearCount }, "Archived approved deliveries with a wrong year");
   }
   const backfilledLegacyReviewAuthorCount =
     await backfillLegacyReviewAuthorNames(pool);
