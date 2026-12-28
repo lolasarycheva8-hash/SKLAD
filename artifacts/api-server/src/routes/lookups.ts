@@ -15,6 +15,7 @@ import {
   GetShipmentOrderLookupResponse,
   ListInventorySiteLookupResponse,
   ListOrderClientLookupResponse,
+  ListOrderSiteLookupResponse,
   ListOrderProductLookupResponse,
   ListOrderShipmentLookupParams,
   ListOrderShipmentLookupResponse,
@@ -26,7 +27,7 @@ import {
   ListSiteBranchLookupResponse,
 } from "@workspace/api-zod";
 import { getCurrentStockMap } from "../lib/stock";
-import { toOrderDto } from "../lib/orders";
+import { toOrderDto, toOrderDtos } from "../lib/orders";
 import { toShipmentDto } from "../lib/shipments";
 import {
   requireAnySectionAccess,
@@ -135,6 +136,23 @@ router.get(
 );
 
 router.get(
+  "/lookups/order-sites",
+  requireSectionAccess("orders"),
+  async (_req, res): Promise<void> => {
+    const rows = await db
+      .select({
+        id: sitesTable.id,
+        name: sitesTable.name,
+        address: sitesTable.address,
+        clientId: sitesTable.clientId,
+      })
+      .from(sitesTable)
+      .orderBy(sitesTable.name);
+    res.json(ListOrderSiteLookupResponse.parse(rows));
+  },
+);
+
+router.get(
   "/lookups/inventory-sites",
   requireAnySectionAccess(["inventory"]),
   async (_req, res) => {
@@ -190,9 +208,7 @@ router.get(
       .orderBy(ordersTable.createdAt);
     res.json(
       ListShipmentOrderLookupResponse.parse(
-        await Promise.all(
-          rows.map((row) => toOrderDto(row.order, row.clientName)),
-        ),
+        await toOrderDtos(rows),
       ),
     );
   },

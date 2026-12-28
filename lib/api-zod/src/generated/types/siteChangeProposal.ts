@@ -5,6 +5,7 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { SiteServiceMode } from "./siteServiceMode";
 
 export interface SiteChangeProposal {
   name?: string;
@@ -19,4 +20,5 @@ export interface SiteChangeProposal {
   /** @nullable */
   driverUserId?: string | null;
   deliveryType?: string;
+  serviceMode?: SiteServiceMode;
 }

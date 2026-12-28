@@ -181,6 +181,194 @@ test("отклоняет локальные helper-функции с прива�
   );
 });
 
+test("одноимённые helpers в соседних областях не смешивают возвраты", () => {
+  for (const declaration of [
+    (fields: string) => `function fields() { return ${fields}; }`,
+    (fields: string) => `const fields = () => (${fields});`,
+    (fields: string) => `const fields = function () { return ${fields}; };`,
+  ]) {
+    const source = `
+      function safeScope() {
+        ${declaration('{ status: "ok" }')}
+        logger.info(fields());
+      }
+      function unsafeScope() {
+        ${declaration("{ objectPath: path }")}
+        logger.error(fields());
+      }
+    `;
+    const violations = findUnsafeStorageLoggerFields(source, "sibling-helpers.fixture.ts");
+    assert.deepEqual(violations.map(({ fieldName }) => fieldName), ["objectPath"]);
+    const location = violations[0];
+    assert.equal(location.line, 7);
+    assert.ok(source.split("\n")[location.line - 1].slice(location.column - 1)
+      .startsWith("objectPath"));
+  }
+});
+
+test("вложенные helpers и block-shadowing выбираются в месте вызова", () => {
+  const source = `
+    function fields() { return { rawPath: path }; }
+    function safeScope() {
+      logger.info(fields()); // declaration is hoisted
+      function fields() {
+        function unused() { return { uploadURL: url }; }
+        return { status: "ok" };
+      }
+      {
+        const fields = () => ({ objectPath: path });
+        logger.error(fields());
+      }
+      logger.info(fields());
+    }
+    logger.error(fields());
+  `;
+  const violations = findUnsafeStorageLoggerFields(source, "nested-helpers.fixture.ts");
+  assert.deepEqual(
+    violations.map(({ fieldName, line }) => ({ fieldName, line })),
+    [{ fieldName: "objectPath", line: 10 }, { fieldName: "rawPath", line: 2 }],
+  );
+});
+
+test("возврат helper использует его лексическую область, а не область logger", () => {
+  const violations = findUnsafeStorageLoggerFields(`
+    function fields() { return { rawPath: path }; }
+    function wrapper() { return fields(); }
+    function nested() {
+      const fields = () => ({ status: "ok" });
+      logger.error(wrapper());
+      logger.info(fields());
+    }
+  `);
+  assert.deepEqual(violations.map(({ fieldName }) => fieldName), ["rawPath"]);
+});
+
+test("цепочка одноимённых вложенных helpers не считается рекурсией", () => {
+  for (const fields of ['{ status: "ok" }', "{ uploadURL: url }"]) {
+    const violations = findUnsafeStorageLoggerFields(`
+      function fields() {
+        const fields = function () {
+          function fields() { return ${fields}; }
+          return fields();
+        };
+        return fields();
+      }
+      logger.error(fields());
+    `);
+    assert.deepEqual(
+      violations.map(({ fieldName }) => fieldName),
+      fields.includes("uploadURL") ? ["uploadURL"] : [],
+    );
+  }
+});
+
+test("не подставляет внешний helper вместо затеняющего параметра", () => {
+  const violations = findUnsafeStorageLoggerFields(`
+    function fields() { return { rawPath: path }; }
+    function nested(fields: () => unknown) {
+      logger.error(fields());
+    }
+  `);
+  assert.deepEqual(violations.map(({ fieldName }) => fieldName), ["fields"]);
+  assert.match(violations[0].message, /Непроверенный helper/);
+});
+
+test("локальный helper не наследует доверие одноимённого импортированного builder", () => {
+  const violations = findUnsafeStorageLoggerFields(`
+    import { createStorageFailureLogFields } from "./storage-log-sanitizer";
+    function nested() {
+      function createStorageFailureLogFields() { return { objectPath: path }; }
+      logger.error(createStorageFailureLogFields());
+    }
+    logger.error(createStorageFailureLogFields());
+  `, path.resolve(import.meta.dirname, "shadowed-import.fixture.ts"));
+  assert.deepEqual(violations.map(({ fieldName }) => fieldName), ["objectPath"]);
+});
+
+test("рекурсивный helper завершает обход и сохраняет точную причину нарушения", () => {
+  const violations = findUnsafeStorageLoggerFields(`
+    function fields() {
+      if (retry) return fields();
+      return { objectPath: path };
+    }
+    logger.error(fields());
+  `);
+  assert.deepEqual(violations.map(({ fieldName }) => fieldName), ["fields", "objectPath"]);
+});
+
+test("параметры и переменные не наследуют доверие затенённого импорта", () => {
+  for (const binding of [
+    "function nested(NAME: any) { BODY }",
+    "function nested() { const NAME = unknownCallable; BODY }",
+    "function nested() { let NAME; BODY }",
+  ]) {
+    for (const [name, call, expected] of [
+      ["createStorageFailureLogFields", "logger.error(createStorageFailureLogFields());", "createStorageFailureLogFields"],
+      ["sanitizePrivateStorageText", "logger.error({}, sanitizePrivateStorageText(objectPath));", "objectPath"],
+    ]) {
+      const source = `
+        import { ${name} } from "./storage-log-sanitizer";
+        ${binding.replaceAll("NAME", name).replace("BODY", call)}
+        ${call}
+      `;
+      const violations = findUnsafeStorageLoggerFields(
+        source,
+        path.resolve(import.meta.dirname, "shadowed-trust.fixture.ts"),
+      );
+      assert.deepEqual(violations.map(({ fieldName }) => fieldName), [expected], source);
+    }
+  }
+});
+
+test("затенённый namespace и псевдоним параметра не получают доверие импорта", () => {
+  const violations = findUnsafeStorageLoggerFields(`
+    import * as storage from "./storage-log-sanitizer";
+    import { createStorageFailureLogFields as safe } from "./storage-log-sanitizer";
+    function nested(storage: any, safe: any) {
+      logger.error(storage.createStorageFailureLogFields());
+      const alias = safe;
+      logger.error(alias());
+    }
+    logger.error(storage.createStorageFailureLogFields());
+    logger.error(safe());
+  `, path.resolve(import.meta.dirname, "shadowed-namespace.fixture.ts"));
+  assert.deepEqual(violations.map(({ fieldName }) => fieldName), [
+    "storage.createStorageFailureLogFields", "alias",
+  ]);
+});
+
+test("подмена затеняющего sanitizer не сохраняет доверие его инициализатора", () => {
+  const violations = findUnsafeStorageLoggerFields(`
+    import { sanitizePrivateStorageText, sanitizePrivateStorageText as approved } from "./storage-log-sanitizer";
+    function nested() {
+      let sanitizePrivateStorageText = approved;
+      sanitizePrivateStorageText = unknownCallable;
+      logger.error({}, sanitizePrivateStorageText(objectPath));
+    }
+    logger.error({}, sanitizePrivateStorageText(objectPath));
+  `, path.resolve(import.meta.dirname, "reassigned-sanitizer.fixture.ts"));
+  assert.deepEqual(violations.map(({ fieldName }) => fieldName), ["objectPath"]);
+});
+
+test("безопасное объявление не скрывает последующую подмену helper импортом", () => {
+  for (const assignment of ["fields = imported", "[fields] = [imported]"]) {
+    const violations = findUnsafeStorageLoggerFields(`
+      import { buildFields as imported } from "./helpers";
+      function safeScope() {
+        const fields = () => ({ status: "ok" });
+        logger.info(fields());
+      }
+      function unsafeScope() {
+        let fields = () => ({ status: "ok" });
+        ${assignment};
+        logger.error(fields());
+      }
+    `);
+    assert.deepEqual(violations.map(({ fieldName }) => fieldName), ["fields"]);
+    assert.match(violations[0].message, /Импортированный helper/);
+  }
+});
+
 test("разрешает утверждённые builders и обычные поля локальных helpers", () => {
   const violations = findUnsafeStorageLoggerFields(
     `

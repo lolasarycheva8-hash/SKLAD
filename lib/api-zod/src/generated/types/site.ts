@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { PendingClosureRequest } from "./pendingClosureRequest";
+import type { SiteServiceMode } from "./siteServiceMode";
 
 export interface Site {
   id: string;
@@ -24,6 +25,11 @@ export interface Site {
   manager: string;
   /** Контакт менеджера */
   managerContact: string;
+  /**
+   * Код магазина (уникальный, используется внешними интеграциями)
+   * @nullable
+   */
+  storeCode?: string | null;
   /** Закреплённый руководитель */
   director: string;
   /** Закреплённый проект */
@@ -37,6 +43,7 @@ export interface Site {
   driver: string;
   /** Тип поставки (из справочника delivery_types; может быть пустым) */
   deliveryType: string;
+  serviceMode?: SiteServiceMode;
   /** Особенности работы объекта или подъезда большой машины */
   features: string;
   /** Дата, с которой объект закрыт (null — объект работает) */

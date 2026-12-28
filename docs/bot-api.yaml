@@ -1,0 +1,600 @@
+openapi: 3.1.0
+info:
+  title: ЛексиТД — API для бота MAX
+  version: "1.0"
+  description: |
+    Служебный API для бота водителей и доп.заказов из чатов.
+
+    **Доступ.** Ключ выпускает администратор ЛексиТД: «Пользователи» → «Доступ для ботов».
+    Новый ключ «Бот развоза» имеет права `sites:read`, `products:read`,
+    `deliveries:read`, `orders:read`, `additional_orders:create` и
+    `deliveries:comment`. Он не может отмечать выполнение, загружать акты,
+    переназначать доставки или удалять данные. Ключ показывается один раз.
+    Передавайте его в заголовке `Authorization: Bearer <ключ>` (или `X-Api-Key`).
+    Администратор может отозвать ключ в любой момент. Ранее созданные ключи без
+    списка прав сохраняют прежние разрешения до их отзыва.
+
+    **Водители** определяются по телефону из карточки пользователя в ЛексиТД.
+    Принимаются любые записи номера: `+7 900 123-45-67`, `89001234567`, `9001234567`.
+
+    **От чьего имени.** Новый ключ действует как отдельный пользователь «Бот развоза».
+    При записи допзаказа или комментария система также использует выбранного
+    сотрудника для проверки внутренних прав и аудита.
+    Все изменения попадают в «Журнал действий» с пометкой «Бот «<название ключа>»».
+
+    **Даты** — по Москве, формат `ГГГГ-ММ-ДД`. Месяц — `ГГГГ-ММ`.
+
+    **Ошибки** возвращаются как `{"error": "текст на русском", "code": "..."}`.
+    Основные коды HTTP: 400 — неверные данные, 401 — нет/неверный ключ,
+    403 — нет прав (например, чужая доставка), 404 — не найдено,
+    409 — конфликт (например, телефон у двух водителей), 429 — слишком много запросов (лимит 300 в минуту).
+
+    API по-прежнему описывает водительские методы для совместимых ключей, но
+    новый ключ «Бот развоза» не имеет права вызывать их.
+    Для допзаказа требуется messageId MAX; повтор того же запроса безопасен.
+    При создании допзаказа передавайте needsConfirmation и confirmReason:
+    для заказа без запроса на проверку укажите false и null. ЛексиТД также
+    автоматически отправляет на подтверждение допы с товарами, уже включёнными
+    в заказ этого месяца, товарами, доставленными допом за последние 60 дней,
+    а также допы на следующий месяц, если в текущем месяце нет плановой доставки.
+servers:
+  - url: https://framework-explain.replit.app/api/bot/v1
+security:
+  - bearerKey: []
+
+paths:
+  /me:
+    get:
+      summary: Проверить ключ
+      responses:
+        "200":
+          description: Ключ действует
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  keyName: { type: string }
+                  actingUser:
+                    type: object
+                    properties:
+                      id: { type: string, format: uuid }
+                      name: { type: string }
+                  today: { type: string, format: date, description: Сегодня по Москве }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /delivery-types:
+    get:
+      summary: Справочник типов поставки (для доп.заказов)
+      responses:
+        "200":
+          description: Названия типов
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: string }
+
+  /sites:
+    get:
+      summary: Справочник магазинов для сверки с сообщением
+      parameters:
+        - { name: search, in: query, schema: { type: string }, description: Поиск по коду, названию или адресу }
+      responses:
+        "200":
+          description: До 1000 магазинов
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string, format: uuid }
+                    storeCode: { type: [string, "null"] }
+                    name: { type: string }
+                    address: { type: string }
+                    branch: { type: string }
+                    client: { type: string }
+
+  /products:
+    get:
+      summary: Справочник товаров для сверки с сообщением
+      parameters:
+        - { name: search, in: query, schema: { type: string }, description: Поиск по артикулу или названию }
+      responses:
+        "200":
+          description: До 1000 товаров; цены и складские остатки не выдаются
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string, format: uuid }
+                    sku: { type: string }
+                    name: { type: string }
+                    unit: { type: string }
+
+  /driver/deliveries:
+    get:
+      summary: 1. Доставки водителя на дату
+      parameters:
+        - { name: phone, in: query, required: true, schema: { type: string }, example: "+79001234567" }
+        - { name: date, in: query, required: false, description: По умолчанию — сегодня, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: Доставки по плановой дате
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  date: { type: string, format: date }
+                  driver:
+                    type: object
+                    properties:
+                      id: { type: string, format: uuid }
+                      name: { type: string }
+                  deliveries:
+                    type: array
+                    items: { $ref: "#/components/schemas/Delivery" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /deliveries:
+    get:
+      summary: План и факт за день по всем машинам
+      parameters:
+        - { name: date, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: Сводка и список доставок
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  date: { type: string, format: date }
+                  planned: { type: integer }
+                  done: { type: integer }
+                  byDriver:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        driverUserId: { type: [string, "null"], format: uuid }
+                        driverName: { type: string }
+                        planned: { type: integer }
+                        done: { type: integer }
+                  deliveries:
+                    type: array
+                    items: { $ref: "#/components/schemas/Delivery" }
+
+  /deliveries/search:
+    get:
+      summary: 2. Найти доставки по коду магазина
+      description: Без date ищет по месяцу графика (по умолчанию — текущий), включая доставки без даты.
+      parameters:
+        - { name: storeCode, in: query, required: true, schema: { type: string }, example: "1234" }
+        - { name: date, in: query, required: false, schema: { type: string, format: date } }
+        - { name: month, in: query, required: false, schema: { type: string, example: "2026-12" } }
+        - { name: phone, in: query, required: false, description: Оставить только доставки этого водителя, schema: { type: string } }
+      responses:
+        "200":
+          description: Доставки магазина
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Delivery" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /site-deliveries:
+    get:
+      summary: Доставки объекта за месяц графика
+      parameters:
+        - { name: siteId, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: month, in: query, required: true, schema: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }, example: "2026-12" }
+      responses:
+        "200":
+          description: Доставки объекта, включая недатированные строки этого месяца
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  site:
+                    type: object
+                    properties:
+                      id: { type: string, format: uuid }
+                      storeCode: { type: [string, "null"] }
+                      name: { type: string }
+                  month: { type: string }
+                  deliveries:
+                    type: array
+                    items: { $ref: "#/components/schemas/Delivery" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /orders/search:
+    get:
+      summary: Найти заказы объекта
+      parameters:
+        - { name: siteId, in: query, schema: { type: string, format: uuid } }
+        - { name: storeCode, in: query, schema: { type: string } }
+        - { name: month, in: query, schema: { type: string, example: "2026-12" } }
+      responses:
+        "200":
+          description: Заказы с позициями и источником сообщения
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string, format: uuid }
+                    siteId: { type: string, format: uuid }
+                    siteName: { type: string }
+                    createdAt: { type: string, format: date-time }
+                    note: { type: [string, "null"] }
+                    source:
+                      type: object
+                      properties:
+                        chat: { type: [string, "null"] }
+                        author: { type: [string, "null"] }
+                        messageAt: { type: [string, "null"], format: date-time }
+                        messageId: { type: [string, "null"] }
+                        text: { type: [string, "null"] }
+                    delivery:
+                      type: [object, "null"]
+                      description: Номер связанной доставки, плановая и фактическая даты
+                    items:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          productId: { type: string, format: uuid }
+                          productName: { type: [string, "null"] }
+                          quantity: { type: number }
+                          price: { type: number }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /deliveries/{id}/act-upload-url:
+    post:
+      summary: 3а. Получить ссылку для загрузки фото акта
+      parameters:
+        - $ref: "#/components/parameters/DeliveryId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, fileName, size, contentType]
+              properties:
+                phone: { type: string, description: Телефон водителя этой доставки }
+                fileName: { type: string, example: act.jpg }
+                size: { type: integer, description: Размер файла в байтах }
+                contentType: { type: string, example: image/jpeg }
+      responses:
+        "200":
+          description: Ссылка действует 15 минут
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  uploadUrl: { type: string, description: "Загрузите файл сюда методом PUT с тем же Content-Type" }
+                  objectPath: { type: string, description: Передайте в /done }
+                  method: { type: string, enum: [PUT] }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /deliveries/{id}/done:
+    post:
+      summary: Отметить выполненной; акт можно приложить сразу или позднее
+      description: |
+        Если objectPath не передан, доставка отмечается выполненной без акта.
+        В этом случае actStatus=pending — «выполнено, акт ожидается».
+        Если файл загружен, он прикрепляется и дата факта ставится в этом же вызове.
+        Для офлайн-отправки передайте actualDate из сообщения водителя.
+      parameters:
+        - $ref: "#/components/parameters/DeliveryId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, messageId]
+              properties:
+                phone: { type: string }
+                messageId: { type: string, maxLength: 255, description: ID исходного сообщения MAX }
+                objectPath: { type: string, description: Необязательно — для прикрепления загруженного акта }
+                fileName: { type: string, description: По умолчанию «Акт доставки» }
+                actualDate:
+                  type: string
+                  format: date
+                  description: Не позже сегодняшнего дня, в месяце графика; по умолчанию — сегодня
+      responses:
+        "200":
+          description: Готово (alreadyDone=true — повтор уже выполненного запроса)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  delivery: { $ref: "#/components/schemas/Delivery" }
+                  alreadyDone: { type: boolean }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /additional-orders:
+    post:
+      summary: Создать допзаказ с товарами и связать с доставкой, если она есть
+      description: |
+        Если plannedDate передана, используется указанная дата. Если дата не передана,
+        выбирается ближайшая будущая основная доставка объекта в scheduleMonth
+        (по умолчанию — текущий месяц по Москве). Если доставки нет, заказ остаётся
+        без даты и возвращается routedTo для Кати, ответственного логиста.
+        plannedDate: null явно означает «без даты» и не выбирает ближайшую доставку.
+        Если needsConfirmation=true, заказ виден логисту со статусом
+        pending_confirmation и указанной причиной, но не появляется в маршруте водителя.
+        Ответ routedTo указывает на Катю и при необходимости подтверждения.
+        Исходный текст и сведения о сообщении сохраняются в заказе. Повтор с тем
+        же messageId и тем же содержимым не создаёт дубль.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messageId, chatText, sourceChat, sourceAuthor, sourceMessageAt, items, needsConfirmation, confirmReason]
+              properties:
+                messageId: { type: string, maxLength: 255 }
+                storeCode: { type: string, description: Основной идентификатор магазина }
+                siteId: { type: string, format: uuid }
+                siteName: { type: string, description: Точное название магазина из справочника }
+                plannedDate: { type: [string, "null"], format: date }
+                scheduleMonth: { type: string, example: "2026-12" }
+                deliveryType: { type: string, description: Из /delivery-types; по умолчанию «доп.заказ» }
+                driverPhone: { type: string, description: Опциональный водитель для недатированного заказа }
+                chatText: { type: string, maxLength: 4000, description: Исходный текст сообщения MAX }
+                sourceChat: { type: string, maxLength: 255, description: Название или ID чата }
+                sourceAuthor: { type: string, maxLength: 255, description: Кто написал сообщение }
+                sourceMessageAt: { type: string, format: date-time, description: Время исходного сообщения с часовым поясом }
+                needsConfirmation: { type: boolean, description: Передаёт ли бот этот доп на подтверждение логисту }
+                confirmReason: { type: [string, "null"], maxLength: 1000, description: Причина, обязательна при needsConfirmation=true }
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [productId, quantity]
+                    properties:
+                      productId: { type: string, format: uuid }
+                      quantity: { type: number, exclusiveMinimum: 0, maximum: 9999999999.99 }
+      responses:
+        "201":
+          description: Создано
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdditionalOrderResult" }
+        "200":
+          description: Уже создано ранее с тем же messageId (alreadyCreated=true)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdditionalOrderResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /deliveries/{id}/comment:
+    post:
+      summary: Добавить комментарий логиста к доставке
+      parameters:
+        - $ref: "#/components/parameters/DeliveryId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [comment]
+              properties:
+                comment: { type: string, minLength: 1, maxLength: 4000 }
+                messageId: { type: string, maxLength: 255, description: Опциональный ключ идемпотентности сообщения }
+      responses:
+        "200":
+          description: Комментарий добавлен
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  delivery: { $ref: "#/components/schemas/Delivery" }
+                  alreadyAdded: { type: boolean }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /deliveries/{id}/reassign:
+    post:
+      summary: 5. Перевести доставку на другого водителя
+      parameters:
+        - $ref: "#/components/parameters/DeliveryId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [toPhone]
+              properties:
+                toPhone: { type: string, description: Телефон нового водителя }
+                phone:
+                  type: string
+                  description: Телефон водителя, который передаёт доставку; если указан, доставка должна быть его
+      responses:
+        "200":
+          description: Готово
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  delivery: { $ref: "#/components/schemas/Delivery" }
+                  alreadyAssigned: { type: boolean }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /deliveries/changes:
+    get:
+      summary: Изменения доставок после указанного времени
+      description: |
+        Возвращает создание допзаказа, назначение даты или водителя, отметки выполнения,
+        а также решения логиста по допам: additional_order_confirmed и
+        additional_order_rejected. Для них action равен имени события, а
+        delivery — сам допзаказ (isAdditional=true) с additionalOrderStatus
+        confirmed или rejected и confirmReason — причиной, по которой доп
+        отправлен на подтверждение (несколько причин разделены переводом строки).
+        При отклонении в delivery.rejectReason приходит обязательный комментарий
+        логиста — причина отказа для сообщения в РУК. При подтверждении rejectReason = null.
+        При подтверждении Катя выбирает основную доставку магазина; delivery.plannedDate
+        и delivery.driver отражают выбранную доставку, а delivery.parentDeliveryId
+        содержит её ID. Бот может использовать plannedDate для сообщения магазину о дате.
+        delivery и linkedDelivery отражают текущее состояние на момент опроса.
+        Сохраняйте eventId и передавайте since=nextSince при следующем опросе.
+        Потребитель должен обрабатывать повторы событий идемпотентно.
+      parameters:
+        - { name: since, in: query, required: true, schema: { type: string, format: date-time }, description: ISO timestamp с часовым поясом }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 200 } }
+      responses:
+        "200":
+          description: Страница событий
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  changes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        eventId: { type: string, format: uuid }
+                        changedAt: { type: string, format: date-time }
+                        action: { type: string }
+                        delivery: { $ref: "#/components/schemas/Delivery" }
+                        linkedDelivery:
+                          oneOf:
+                            - { $ref: "#/components/schemas/Delivery" }
+                            - { type: "null" }
+                  nextSince: { type: string, format: date-time }
+                  hasMore: { type: boolean }
+
+components:
+  securitySchemes:
+    bearerKey:
+      type: http
+      scheme: bearer
+      description: Ключ вида lexi_bot_…
+  parameters:
+    DeliveryId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Error:
+      description: Ошибка
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: { type: string }
+              code: { type: string }
+  schemas:
+    Delivery:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        orderId: { type: [string, "null"], format: uuid }
+        parentDeliveryId: { type: [string, "null"], format: uuid }
+        storeCode: { type: [string, "null"], description: Код магазина }
+        siteId: { type: string, format: uuid }
+        siteName: { type: string }
+        address: { type: string }
+        branch: { type: string, description: Куст }
+        plannedDate: { type: [string, "null"], format: date }
+        scheduleMonth: { type: [string, "null"] }
+        actualDate: { type: [string, "null"], format: date }
+        deliveryType: { type: [string, "null"] }
+        driverUserId: { type: [string, "null"], format: uuid }
+        driverName: { type: [string, "null"] }
+        driverPhone: { type: [string, "null"] }
+        additionalOrderStatus:
+          type: [string, "null"]
+          enum: [pending_confirmation, confirmed, rejected, null]
+        confirmReason:
+          type: [string, "null"]
+          description: |
+            Почему доп отправлен на подтверждение: причина от бота и причины,
+            добавленные ЛексиТД, через перевод строки. null, если подтверждение не требовалось.
+            Это не причина отказа.
+        rejectReason:
+          type: [string, "null"]
+          description: |
+            Причина отклонения, которую логист обязательно указывает при отказе.
+            Заполнена только при additionalOrderStatus=rejected, иначе null.
+        status:
+          type: string
+          enum: [pending, on_time, late, overdue]
+          description: pending — ещё не наступила; on_time — в срок; late — позже плана; overdue — просрочена
+        workflowStatus:
+          type: string
+          enum: [planned, done, closed]
+          description: planned — не выполнена; done — отмечена, акт ждёт проверки; closed — акт принят логистом
+        actsCount: { type: integer }
+        actStatus:
+          type: string
+          enum: [not_uploaded, pending, received, approved]
+          description: pending — выполнено, акт ожидается
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              productId: { type: string, format: uuid }
+              productName: { type: string }
+              quantity: { type: number }
+              unit: { type: string }
+        chatText: { type: [string, "null"] }
+        isAdditional: { type: boolean }
+        logisticianNote: { type: [string, "null"] }
+        driverNote: { type: [string, "null"] }
+    AdditionalOrderResult:
+      type: object
+      properties:
+        delivery: { $ref: "#/components/schemas/Delivery" }
+        linkedDelivery:
+          oneOf:
+            - { $ref: "#/components/schemas/Delivery" }
+            - { type: "null" }
+        deliveryDate: { type: [string, "null"], format: date }
+        routedTo:
+          description: Получатель недатированного или ожидающего подтверждения допзаказа в MAX.
+          oneOf:
+            - type: object
+              properties:
+                name: { type: string, example: Катя }
+                role: { type: string, enum: [logistician] }
+              required: [name, role]
+            - { type: "null" }
+        alreadyCreated: { type: boolean }

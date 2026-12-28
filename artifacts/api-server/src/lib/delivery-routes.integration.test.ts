@@ -31,12 +31,13 @@ import deliveriesRouter, {
 } from "../routes/deliveries.ts";
 import deliveryTypesRouter from "../routes/delivery-types.ts";
 import dashboardRouter from "../routes/dashboard.ts";
+import auditRouter from "../routes/audit.ts";
 import lookupsRouter from "../routes/lookups.ts";
 import myRouter from "../routes/my.ts";
 import ordersRouter from "../routes/orders.ts";
 import shipmentsRouter from "../routes/shipments.ts";
 import sitesRouter from "../routes/sites.ts";
-import storageRouter from "../routes/storage.ts";
+import storageRouter, { storageUploadPreflightEffects } from "../routes/storage.ts";
 import legacyDriverAssignmentsRouter from "../routes/legacy-driver-assignments.ts";
 import {
   createProductionDeliveryUploadCleanupDependencies,
@@ -44,6 +45,9 @@ import {
 } from "./delivery-upload-cleanup.ts";
 import {
   acquireDeliveryUploadCleanupStatusLock,
+  DELIVERY_UPLOAD_LOCK_NAMESPACE,
+  DELIVERY_UPLOAD_LOCK_SEED,
+  DELIVERY_UPLOAD_CLEANUP_STATUS_LOCK_NAME,
   releaseDeliveryUploadCleanupSessionLock,
   tryAcquireDeliveryUploadCleanupSessionLock,
 } from "./delivery-upload-lock.ts";
@@ -72,6 +76,7 @@ app.use((req, _res, next) => {
 app.use(deliveriesRouter);
 app.use(deliveryTypesRouter);
 app.use(dashboardRouter);
+app.use(auditRouter);
 app.use(lookupsRouter);
 app.use(myRouter);
 app.use(ordersRouter);
@@ -262,6 +267,233 @@ after(async () => {
   await pool.end();
 });
 
+test("валидация месяца отклоняет некорректный query на доставках и дашборде", async () => {
+  actor = admin;
+  const invalidQueries = [
+    ["слеши", `month=${encodeURIComponent("09/2026")}`],
+    ["месяц 13", "month=2026-13"],
+    ["нулевой месяц", "month=2026-00"],
+    ["месяц без ведущего нуля", "month=2026-1"],
+    ["нулевой год", "month=0000-01"],
+    ["пустое значение", "month="],
+    ["пробелы и перевод строки", `month=${encodeURIComponent(" \n ")}`],
+    ["произвольный текст", `month=${encodeURIComponent("не месяц")}`],
+    ["повторяющийся параметр", "month=2026-09&month=2026-10"],
+  ] as const;
+  const routes = ["/deliveries", "/dashboard/delivery-summary"] as const;
+
+  for (const [caseName, query] of invalidQueries) {
+    for (const route of routes) {
+      const response = await fetch(`${baseUrl}${route}?${query}`);
+      assert.equal(response.status, 400, `${route}: ${caseName}`);
+      assert.equal(
+        String(((await response.json()) as { error?: unknown }).error),
+        "Месяц должен быть корректным значением в формате YYYY-MM",
+        `${route}: ${caseName}`,
+      );
+    }
+  }
+});
+
+test("валидация месяца принимает канонические границы, декабрь и високосный февраль", async () => {
+  actor = admin;
+  for (const month of ["1000-01", "2024-02", "2026-12", "9999-12"]) {
+    const deliveries = await fetch(`${baseUrl}/deliveries?month=${month}`);
+    assert.equal(deliveries.status, 200, `/deliveries: ${month}`);
+
+    const dashboard = await fetch(
+      `${baseUrl}/dashboard/delivery-summary?month=${month}`,
+    );
+    assert.equal(
+      dashboard.status,
+      200,
+      `/dashboard/delivery-summary: ${month}`,
+    );
+    assert.equal(
+      ((await dashboard.json()) as { month: string }).month,
+      month,
+    );
+  }
+});
+
+test("валидация месяца сохраняет семантику пропущенного query", async () => {
+  actor = admin;
+  const deliveries = await fetch(`${baseUrl}/deliveries`);
+  assert.equal(deliveries.status, 200);
+  const rows = (await deliveries.json()) as Array<{ id: string }>;
+  assert.equal(rows.some((row) => row.id === deliveryId), true);
+
+  const dashboard = await fetch(`${baseUrl}/dashboard/delivery-summary`);
+  assert.equal(dashboard.status, 200);
+  const dashboardMonth = (
+    (await dashboard.json()) as { month: string }
+  ).month;
+  const moscowParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Moscow",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(new Date());
+  const expectedMonth = `${moscowParts.find((part) => part.type === "year")?.value}-${moscowParts.find((part) => part.type === "month")?.value}`;
+  assert.match(dashboardMonth, /^[1-9]\d{3}-(0[1-9]|1[0-2])$/);
+  assert.equal(dashboardMonth, expectedMonth);
+});
+
+test("валидация месяца оставляет список доступным назначенному руководителю", async () => {
+  actor = manager;
+  const response = await fetch(`${baseUrl}/deliveries?month=2026-09`);
+  assert.equal(response.status, 200);
+  const rows = (await response.json()) as Array<{ id: string }>;
+  assert.equal(rows.some((row) => row.id === deliveryId), true);
+});
+
+test("фильтры дат отклоняют пустые, повторные и несуществующие даты до SQL", async () => {
+  actor = admin;
+  const invalidValues = [
+    ["пустое значение", ""],
+    ["пробелы", "  "],
+    ["текст", "не дата"],
+    ["неполный формат", "2024-2-29"],
+    ["слеши", "2024/02/29"],
+    ["30 февраля", "2024-02-30"],
+    ["30 февраля невисокосного года", "2026-02-30"],
+    ["29 февраля невисокосного года", "2023-02-29"],
+    ["31 апреля", "2024-04-31"],
+    ["нулевой день", "2024-02-00"],
+  ] as const;
+  for (const field of ["dateFrom", "dateTo"] as const) {
+    for (const [caseName, value] of invalidValues) {
+      const response = await fetch(
+        `${baseUrl}/deliveries?${field}=${encodeURIComponent(value)}&month=2024-02`,
+      );
+      assert.equal(response.status, 400, `${field}: ${caseName}`);
+      assert.deepEqual(await response.json(), {
+        error: `Дата ${field} должна быть корректной календарной датой в формате YYYY-MM-DD`,
+      });
+    }
+    for (const duplicate of [
+      `${field}=2024-02-28&${field}=2024-02-29`,
+      `${field}=2024-02-29&${field}=`,
+    ]) {
+      const response = await fetch(`${baseUrl}/deliveries?${duplicate}`);
+      assert.equal(response.status, 400, duplicate);
+      assert.deepEqual(await response.json(), {
+        error: `Дата ${field} должна быть корректной календарной датой в формате YYYY-MM-DD`,
+      });
+    }
+  }
+});
+
+test("фильтры дат включают обе границы, принимают високосный день и вытесняют месяц", async () => {
+  actor = admin;
+  const dates = ["2024-02-28", "2024-02-29", "2024-03-01"] as const;
+  const rows = await db
+    .insert(deliveriesTable)
+    .values([
+      ...dates.map((plannedDate) => ({
+        siteId,
+        driverUserId: assignedDriver.id,
+        plannedDate,
+      })),
+      {
+        siteId,
+        driverUserId: assignedDriver.id,
+        plannedDate: null,
+        scheduleMonth: "2024-02",
+      },
+    ])
+    .returning({ id: deliveriesTable.id, plannedDate: deliveriesTable.plannedDate });
+  const ids = new Map(rows.map((row) => [row.plannedDate, row.id]));
+  const filteredDates = async (query: string) => {
+    const response = await fetch(`${baseUrl}/deliveries?siteId=${siteId}&${query}`);
+    assert.equal(response.status, 200, query);
+    const listed = (await response.json()) as Array<{ id: string }>;
+    assert.equal(listed.some((row) => row.id === ids.get(null)), false, query);
+    return dates.filter((date) => listed.some((row) => row.id === ids.get(date)));
+  };
+  try {
+    assert.deepEqual(
+      await filteredDates("dateFrom=2024-02-29&dateTo=2024-02-29"),
+      ["2024-02-29"],
+    );
+    assert.deepEqual(
+      await filteredDates("month=2024-03&dateFrom=2024-02-28&dateTo=2024-02-29"),
+      ["2024-02-28", "2024-02-29"],
+    );
+    assert.deepEqual(
+      await filteredDates("month=2024-02&dateFrom=2024-02-29&dateTo=2024-03-01"),
+      ["2024-02-29", "2024-03-01"],
+    );
+    assert.deepEqual(
+      await filteredDates("month=2024-03&dateFrom=2024-02-29"),
+      ["2024-02-29", "2024-03-01"],
+    );
+    assert.deepEqual(
+      await filteredDates("month=2024-02&dateTo=2024-02-29"),
+      ["2024-02-28", "2024-02-29"],
+    );
+    const invalidMonth = await fetch(
+      `${baseUrl}/deliveries?month=2024-13&dateFrom=2024-02-29`,
+    );
+    assert.equal(invalidMonth.status, 400);
+    assert.deepEqual(await invalidMonth.json(), {
+      error: "Месяц должен быть корректным значением в формате YYYY-MM",
+    });
+  } finally {
+    await db.delete(deliveriesTable).where(inArray(deliveriesTable.id, rows.map((row) => row.id)));
+  }
+});
+
+test("валидация месяца отклоняет некорректную замену до записи в базу", async () => {
+  actor = admin;
+  const invalidMonths = [
+    "09/2026",
+    "2026-13",
+    "2026-00",
+    "2026-1",
+    "0000-01",
+    "",
+    " \n ",
+    "не месяц",
+  ];
+  const snapshot = async () =>
+    (
+      await db
+        .select({
+          id: deliveriesTable.id,
+          scheduleMonth: deliveriesTable.scheduleMonth,
+          plannedDate: deliveriesTable.plannedDate,
+          archivedAt: deliveriesTable.archivedAt,
+        })
+        .from(deliveriesTable)
+        .where(eq(deliveriesTable.siteId, siteId))
+    ).sort((left, right) => left.id.localeCompare(right.id));
+  const before = await snapshot();
+
+  for (const month of invalidMonths) {
+    const response = await fetch(`${baseUrl}/deliveries/bulk/replace`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        month,
+        items: [
+          {
+            siteId,
+            driverUserId: assignedDriver.id,
+            plannedDate: null,
+          },
+        ],
+      }),
+    });
+    assert.equal(response.status, 400, JSON.stringify(month));
+    assert.equal(
+      String(((await response.json()) as { error?: unknown }).error),
+      "Месяц должен быть корректным значением в формате YYYY-MM",
+      JSON.stringify(month),
+    );
+    assert.deepEqual(await snapshot(), before, JSON.stringify(month));
+  }
+});
+
 test("маршрут подтверждает дату в плановом месяце и отклоняет другой месяц", async () => {
   actor = editor;
 
@@ -284,7 +516,7 @@ test("маршрут подтверждает дату в плановом ме�
   assert.match(outsideMonthBody.error, /в том же месяце/);
 });
 
-test("уточнённая дата доступна только редактору графика и не меняет исходные показатели", async () => {
+test("уточнённая дата доступна обеим логистическим ролям и не меняет исходные показатели", async () => {
   const approvedAt = new Date("2048-02-13T10:00:00.000Z");
   const [delivery] = await db
     .insert(deliveriesTable)
@@ -338,7 +570,15 @@ test("уточнённая дата доступна только редакто
       assert.equal(invalid.status, 400, invalidDate);
     }
 
-    for (const deniedActor of [manager, assignedDriver, readonlyLogistician]) {
+    actor = manager;
+    const managerEdit = await fetch(`${baseUrl}/deliveries/${delivery.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ correctedPlannedDate: "2048-03-06" }),
+    });
+    assert.equal(managerEdit.status, 200);
+
+    for (const deniedActor of [assignedDriver, readonlyLogistician]) {
       actor = deniedActor;
       const denied = await fetch(`${baseUrl}/deliveries/${delivery.id}`, {
         method: "PATCH",
@@ -1021,6 +1261,79 @@ test("создание возвращает 409 для реальной обёр
   }
 });
 
+test("повторное создание строки без даты возвращает 409 для реальной ошибки частичного индекса", async () => {
+  const scheduleMonth = "2044-07";
+  const [existing] = await db
+    .insert(deliveriesTable)
+    .values({
+      siteId,
+      driverUserId: assignedDriver.id,
+      plannedDate: null,
+      scheduleMonth,
+    })
+    .returning({ id: deliveriesTable.id });
+
+  try {
+    // The same insert through Drizzle must fail on the dedicated undated
+    // partial index, wrapped the way the route receives it.
+    const directError = await db
+      .insert(deliveriesTable)
+      .values({
+        siteId,
+        driverUserId: assignedDriver.id,
+        plannedDate: null,
+        scheduleMonth,
+      })
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    assert.ok(directError, "повторная строка без даты должна быть отклонена");
+    const cause = (directError as { cause?: { code?: string; constraint?: string } })
+      .cause;
+    assert.equal(cause?.code, "23505");
+    assert.equal(cause?.constraint, "deliveries_primary_undated_active_uq");
+    assert.equal(isDeliveryScheduleUniqueViolation(directError), true);
+
+    actor = editor;
+    const response = await fetch(`${baseUrl}/deliveries`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        siteId,
+        driverUserId: assignedDriver.id,
+        plannedDate: null,
+        scheduleMonth,
+      }),
+    });
+
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), {
+      error: "Такая строка графика уже существует",
+    });
+    const matching = await db
+      .select({ id: deliveriesTable.id })
+      .from(deliveriesTable)
+      .where(
+        and(
+          eq(deliveriesTable.siteId, siteId),
+          eq(deliveriesTable.scheduleMonth, scheduleMonth),
+          isNull(deliveriesTable.plannedDate),
+        ),
+      );
+    assert.deepEqual(matching, [{ id: existing.id }]);
+  } finally {
+    await db
+      .delete(deliveriesTable)
+      .where(
+        and(
+          eq(deliveriesTable.siteId, siteId),
+          eq(deliveriesTable.scheduleMonth, scheduleMonth),
+        ),
+      );
+  }
+});
+
 test("редактирование возвращает 409 для реальной обёрнутой ошибки уникальности графика", async () => {
   const originalDate = "2044-05-10";
   const occupiedDate = "2044-05-11";
@@ -1066,6 +1379,79 @@ test("редактирование возвращает 409 для реальн�
       .from(deliveriesTable)
       .where(eq(deliveriesTable.id, edited.id));
     assert.equal(unchanged.plannedDate, originalDate);
+  } finally {
+    await db.delete(deliveriesTable).where(
+      inArray(
+        deliveriesTable.id,
+        deliveries.map(({ id }) => id),
+      ),
+    );
+  }
+});
+
+test("перенос даты возвращает 409 для реальной обёрнутой ошибки уникальности графика", async () => {
+  const originalDate = "2044-06-10";
+  const occupiedDate = "2044-06-11";
+  const previousRescheduledAt = new Date("2044-06-01T09:00:00.000Z");
+  const deliveries = await db
+    .insert(deliveriesTable)
+    .values([
+      {
+        siteId,
+        driverUserId: assignedDriver.id,
+        plannedDate: originalDate,
+        scheduleMonth: "2044-06",
+        // Earlier reschedule history must survive the rejected transfer.
+        rescheduledFromDate: "2044-06-05",
+        rescheduledBy: "Прежний логист",
+        rescheduledAt: previousRescheduledAt,
+      },
+      {
+        siteId,
+        driverUserId: assignedDriver.id,
+        plannedDate: occupiedDate,
+        scheduleMonth: "2044-06",
+      },
+    ])
+    .returning({
+      id: deliveriesTable.id,
+      plannedDate: deliveriesTable.plannedDate,
+    });
+  const moved = deliveries.find(
+    (delivery) => delivery.plannedDate === originalDate,
+  );
+  assert.ok(moved);
+
+  try {
+    actor = editor;
+    const response = await fetch(
+      `${baseUrl}/deliveries/${moved.id}/reschedule`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ newDate: occupiedDate }),
+      },
+    );
+
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), {
+      error: "Такая строка графика уже существует",
+    });
+    const [unchanged] = await db
+      .select({
+        plannedDate: deliveriesTable.plannedDate,
+        rescheduledFromDate: deliveriesTable.rescheduledFromDate,
+        rescheduledBy: deliveriesTable.rescheduledBy,
+        rescheduledAt: deliveriesTable.rescheduledAt,
+      })
+      .from(deliveriesTable)
+      .where(eq(deliveriesTable.id, moved.id));
+    assert.deepEqual(unchanged, {
+      plannedDate: originalDate,
+      rescheduledFromDate: "2044-06-05",
+      rescheduledBy: "Прежний логист",
+      rescheduledAt: previousRescheduledAt,
+    });
   } finally {
     await db.delete(deliveriesTable).where(
       inArray(
@@ -1750,7 +2136,7 @@ test("конкурирующие сопоставления не разделя�
   }
 });
 
-test("логист не может массово загружать график", async () => {
+test("логист не может массово загружать фактические даты", async () => {
   actor = editor;
 
   const response = await fetch(`${baseUrl}/deliveries/bulk`, {
@@ -1760,14 +2146,19 @@ test("логист не может массово загружать графи�
       items: [
         {
           siteId,
-          driverUserId: null,
+          driverUserId: assignedDriver.id,
           plannedDate: "2026-09-16",
+          actualDate: "2026-09-16",
         },
       ],
     }),
   });
 
-  assert.equal(response.status, 403);
+  assert.equal(response.status, 400);
+  assert.match(
+    String(((await response.json()) as { error?: string }).error),
+    /без фактических и корректирующих дат/,
+  );
 });
 
 test("массовая загрузка графика требует водителя-пользователя в каждой строке", async () => {
@@ -1896,6 +2287,113 @@ test("создание возвращает 400, если водителя уд�
   }
 });
 
+for (const replace of [false, true]) {
+test(`${replace ? "replace сохраняет прежний график" : "bulk не сохраняет пакет"} и возвращает 400 при удалении водителя после проверки`, async () => {
+  const previousActor = actor;
+  actor = admin;
+  const lockKey = 196009;
+  const suffix = randomUUID().replaceAll("-", "");
+  const triggerName = `test_bulk_driver_${suffix}`;
+  const driver = testUser("driver");
+  await db.insert(appUsersTable).values(driver);
+  const blocker = await pool.connect();
+  const dates = ["2087-08-11", "2087-08-12"];
+  let oldRows: Array<typeof deliveriesTable.$inferSelect> = [];
+  let responsePromise: Promise<Response> | undefined;
+  try {
+    if (replace) {
+      // Replacement is month-wide: refuse to touch a month with non-fixture data.
+      const existing = await db.select().from(deliveriesTable).where(
+        sql`coalesce(${deliveriesTable.scheduleMonth}, to_char(${deliveriesTable.plannedDate}, 'YYYY-MM')) = '2087-08'`,
+      );
+      assert.equal(existing.length, 0, "fixture month must be empty");
+      oldRows = await db.insert(deliveriesTable).values([
+        { siteId, driverUserId: assignedDriver.id, plannedDate: "2087-08-01", scheduleMonth: "2087-08", note: "Старый комментарий" },
+        { siteId, driverUserId: assignedDriver.id, plannedDate: "2087-08-02", scheduleMonth: "2087-08", logisticianNote: "Старое примечание" },
+      ]).returning();
+    }
+    await pool.query(`
+      CREATE FUNCTION ${triggerName}() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.driver_user_id = '${driver.id}'::uuid THEN
+          ${replace ? `
+          IF (SELECT count(*) FROM deliveries WHERE id IN (
+            '${oldRows[0].id}'::uuid, '${oldRows[1].id}'::uuid
+          ) AND archived_at IS NOT NULL) <> 2 THEN
+            RAISE EXCEPTION 'Old schedule must be archived before INSERT';
+          END IF;` : ""}
+          PERFORM pg_advisory_xact_lock(${lockKey});
+        END IF;
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql
+    `);
+    await pool.query(`
+      CREATE TRIGGER ${triggerName} BEFORE INSERT ON deliveries
+      FOR EACH ROW EXECUTE FUNCTION ${triggerName}()
+    `);
+    await blocker.query("BEGIN");
+    await blocker.query("SELECT pg_advisory_xact_lock($1)", [lockKey]);
+    responsePromise = fetch(`${baseUrl}/deliveries/bulk${replace ? "/replace" : ""}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...(replace ? { month: "2087-08" } : {}), items: [
+        { siteId, driverUserId: assignedDriver.id, plannedDate: dates[0] },
+        { siteId, driverUserId: driver.id, plannedDate: dates[1] },
+      ] }),
+    });
+    // Reaching BEFORE INSERT proves driver validation already succeeded.
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      const waiting = await pool.query(
+        "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = 0 AND objid = $1 AND NOT granted",
+        [lockKey],
+      );
+      if (waiting.rowCount) break;
+      assert.ok(Date.now() < deadline, "bulk INSERT did not reach the fixture lock");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await db.delete(appUsersTable).where(eq(appUsersTable.id, driver.id));
+    await blocker.query("COMMIT");
+    const response = await responsePromise;
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), {
+      error: "Один или несколько пользователей не являются водителями",
+    });
+    const rows = await db.select().from(deliveriesTable).where(and(
+      eq(deliveriesTable.siteId, siteId),
+      inArray(deliveriesTable.plannedDate, dates),
+    ));
+    assert.equal(rows.length, 0, "valid first row must roll back with the invalid second row");
+    if (replace) {
+      const restored = await db.select().from(deliveriesTable)
+        .where(inArray(deliveriesTable.id, oldRows.map((row) => row.id)));
+      assert.deepEqual(
+        restored.sort((a, b) => a.id.localeCompare(b.id)),
+        oldRows.sort((a, b) => a.id.localeCompare(b.id)),
+        "old schedule IDs, archive state and every field must survive unchanged",
+      );
+    }
+  } finally {
+    await blocker.query("ROLLBACK").catch(() => undefined);
+    blocker.release();
+    // Drain the request after releasing the lock before removing its trigger.
+    if (responsePromise) await responsePromise.catch(() => undefined);
+    await pool.query(`DROP TRIGGER IF EXISTS ${triggerName} ON deliveries`);
+    await pool.query(`DROP FUNCTION IF EXISTS ${triggerName}()`);
+    await db.delete(deliveriesTable).where(and(
+      eq(deliveriesTable.siteId, siteId),
+      inArray(deliveriesTable.plannedDate, dates),
+    ));
+    await db.delete(appUsersTable).where(eq(appUsersTable.id, driver.id));
+    if (oldRows.length) {
+      await db.delete(deliveriesTable).where(inArray(deliveriesTable.id, oldRows.map((row) => row.id)));
+    }
+    actor = previousActor;
+  }
+});
+}
+
 test("редактирование возвращает 400 и откатывает поля, если водителя удалили после проверки", async () => {
   actor = editor;
   const lockKey = 196002;
@@ -1990,7 +2488,7 @@ test("создание отгрузки возвращает 400 без част
     .returning({ id: productsTable.id });
   const [order] = await db
     .insert(ordersTable)
-    .values({ clientId: integrationClientId, isPaid: true })
+    .values({ clientId: integrationClientId, isPaid: false })
     .returning({ id: ordersTable.id });
   await db.insert(orderItemsTable).values({
     orderId: order.id,
@@ -2077,7 +2575,7 @@ test("редактирование отгрузки возвращает 400 и 
     .returning({ id: productsTable.id });
   const [order] = await db
     .insert(ordersTable)
-    .values({ clientId: integrationClientId, isPaid: true })
+    .values({ clientId: integrationClientId, isPaid: false })
     .returning({ id: ordersTable.id });
   await db.insert(orderItemsTable).values({
     orderId: order.id,
@@ -2681,6 +3179,7 @@ test("назначенный раздел даёт только необходи
       "manager",
       "managerContact",
       "name",
+      "serviceMode",
     ]);
     const rowWithoutManagerContact = deliverySiteRows.find(
       (row) => row.id === siteWithoutManagerContact.id,
@@ -2695,9 +3194,9 @@ test("назначенный раздел даёт только необходи
 
   actor = testUser("manager", { editableSections: ["shipments"] });
   const fullOrders = await fetch(`${baseUrl}/orders`);
-  assert.equal(fullOrders.status, 403);
+  assert.equal(fullOrders.status, 200);
   const fullOrdersMixedCase = await fetch(`${baseUrl}/ORDERS`);
-  assert.equal(fullOrdersMixedCase.status, 403);
+  assert.equal(fullOrdersMixedCase.status, 200);
 
   const shipmentOrders = await fetch(`${baseUrl}/lookups/shipment-orders`);
   assert.equal(shipmentOrders.status, 200);
@@ -2710,6 +3209,82 @@ test("назначенный раздел даёт только необходи
 
   const officeMyRoute = await fetch(`${baseUrl}/MY/deliveries`);
   assert.equal(officeMyRoute.status, 403);
+});
+
+test("разрешение загрузки своего акта одинаково для role=driver и legacy isDriver", async () => {
+  const originalUpload = ObjectStorageService.prototype.getObjectEntityUploadURL;
+  const originalNormalize = ObjectStorageService.prototype.normalizeObjectEntityPath;
+  const originalCleanup = storageUploadPreflightEffects.runCleanupIfDue;
+  const previousActor = actor;
+  let signedUrls = 0;
+  let cleanupCalls = 0;
+  const fakeObjectPath = `/objects/uploads/${randomUUID()}`;
+  const fakeUrl = "https://example.invalid/act-upload-test";
+  const [delivery] = await db.insert(deliveriesTable).values({
+    siteId,
+    driverUserId: assignedDriver.id,
+    plannedDate: "2088-10-23",
+    scheduleMonth: "2088-10",
+  }).returning({ id: deliveriesTable.id });
+
+  // Stub only external effects; exercise the actual storage route and ACL.
+  ObjectStorageService.prototype.getObjectEntityUploadURL = async () => {
+    signedUrls++;
+    return fakeUrl;
+  };
+  ObjectStorageService.prototype.normalizeObjectEntityPath = (url) => {
+    assert.equal(url, fakeUrl);
+    return fakeObjectPath;
+  };
+  storageUploadPreflightEffects.runCleanupIfDue = async () => { cleanupCalls++; };
+  try {
+    const metadata = { name: "акт.pdf", size: 1024, contentType: "application/pdf" };
+    const allowedResponses: unknown[] = [];
+    for (const candidate of [
+      { ...assignedDriver, role: "driver" as const, isDriver: false },
+      { ...assignedDriver, role: "manager" as const, isDriver: true },
+      manager,
+    ]) {
+      actor = candidate;
+      const response = await fetch(`${baseUrl}/storage/uploads/request-url`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...metadata, deliveryId: delivery.id }),
+      });
+      assert.equal(response.status, 200, `${candidate.role}/${candidate.isDriver}`);
+      const body = await response.json();
+      assert.deepEqual(body, { uploadURL: fakeUrl, objectPath: fakeObjectPath });
+      allowedResponses.push(body);
+    }
+    assert.deepEqual(allowedResponses[0], allowedResponses[1]);
+    assert.deepEqual(allowedResponses[1], allowedResponses[2]);
+    for (const candidate of [
+      { ...otherDriver, role: "driver" as const, isDriver: false },
+      { ...otherDriver, role: "manager" as const, isDriver: true },
+      { ...assignedDriver, role: "manager" as const, isDriver: false },
+    ]) {
+      actor = candidate;
+      const response = await fetch(`${baseUrl}/storage/uploads/request-url`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...metadata, deliveryId: delivery.id }),
+      });
+      assert.equal(response.status, 403, `${candidate.role}/${candidate.isDriver}`);
+      assert.deepEqual(await response.json(), { error: "Нет прав загружать акты этой доставки" });
+    }
+    assert.equal(signedUrls, 3, "запрещённые запросы не доходят до подписи URL");
+    assert.equal(cleanupCalls, 3, "реальная очистка хранилища не запускается");
+    const photos = await db.select().from(deliveryPhotosTable)
+      .where(eq(deliveryPhotosTable.deliveryId, delivery.id));
+    assert.equal(photos.length, 0, "preflight не создаёт записи актов");
+  } finally {
+    ObjectStorageService.prototype.getObjectEntityUploadURL = originalUpload;
+    ObjectStorageService.prototype.normalizeObjectEntityPath = originalNormalize;
+    storageUploadPreflightEffects.runCleanupIfDue = originalCleanup;
+    actor = previousActor;
+    await db.delete(deliveryPhotosTable).where(eq(deliveryPhotosTable.deliveryId, delivery.id));
+    await db.delete(deliveriesTable).where(eq(deliveriesTable.id, delivery.id));
+  }
 });
 
 test("подтверждение акта требует факт и файл, закрывает доставку и защищено правами", async () => {
@@ -2754,40 +3329,10 @@ test("подтверждение акта требует факт и файл, �
     })
     .returning();
 
-  const managerUploadUrl = await fetch(
-    `${baseUrl}/storage/uploads/request-url`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        name: "акт.pdf",
-        size: 1024,
-        contentType: "application/pdf",
-        deliveryId: delivery.id,
-      }),
-    },
-  );
-  assert.equal(managerUploadUrl.status, 403);
-
   const managerPhotos = await fetch(
     `${baseUrl}/deliveries/${delivery.id}/photos`,
   );
   assert.equal(managerPhotos.status, 200);
-
-  const managerUpload = await fetch(
-    `${baseUrl}/deliveries/${delivery.id}/photos`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        objectPath: photo.objectPath,
-        fileName: "руководитель-не-может-загрузить.pdf",
-        mimeType: "application/pdf",
-      }),
-    },
-  );
-  assert.equal(managerUpload.status, 403);
-  assert.equal(deletedObjectPaths.includes(photo.objectPath), false);
 
   actor = assignedDriver;
   const malformedUpload = await fetch(
@@ -3016,14 +3561,45 @@ test("восстановление возвращает 409 при занято�
   }
 });
 
-test("руководитель доставок не может редактировать доставку", async () => {
-  actor = manager;
-  const response = await fetch(`${baseUrl}/deliveries/${deliveryId}`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ note: "запрещённое изменение" }),
-  });
-  assert.equal(response.status, 403);
+test("руководитель доставок редактирует даты и примечание, затем архивирует", async () => {
+  const [delivery] = await db
+    .insert(deliveriesTable)
+    .values({
+      siteId,
+      plannedDate: "2087-06-10",
+      scheduleMonth: "2087-06",
+    })
+    .returning({ id: deliveriesTable.id });
+  try {
+    actor = manager;
+    const response = await fetch(`${baseUrl}/deliveries/${delivery.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        correctedPlannedDate: "2087-06-12",
+        logisticianNote: "примечание руководителя",
+      }),
+    });
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as {
+      correctedPlannedDate: string | null;
+      logisticianNote: string | null;
+    };
+    assert.equal(body.correctedPlannedDate?.slice(0, 10), "2087-06-12");
+    assert.equal(body.logisticianNote, "примечание руководителя");
+
+    const archived = await fetch(`${baseUrl}/deliveries/${delivery.id}`, {
+      method: "DELETE",
+    });
+    assert.equal(archived.status, 204);
+    const [persisted] = await db
+      .select({ archivedAt: deliveriesTable.archivedAt })
+      .from(deliveriesTable)
+      .where(eq(deliveriesTable.id, delivery.id));
+    assert.ok(persisted.archivedAt);
+  } finally {
+    await db.delete(deliveriesTable).where(eq(deliveriesTable.id, delivery.id));
+  }
 });
 
 test("объект нельзя удалить, пока у него остаётся доставка", async () => {
@@ -3033,6 +3609,56 @@ test("объект нельзя удалить, пока у него остаё�
   });
   assert.equal(response.status, 409);
   assert.match(String(((await response.json()) as { error?: string }).error), /доставки/);
+});
+
+test("водитель подтверждает факт вместе с актом без завершения при ошибке файла", async () => {
+  const [delivery] = await db.insert(deliveriesTable).values({
+    siteId, driverUserId: assignedDriver.id, plannedDate: "2026-08-15", scheduleMonth: "2026-08",
+  }).returning();
+  const original = ObjectStorageService.prototype.getObjectEntityFile;
+  let missing = true;
+  ObjectStorageService.prototype.getObjectEntityFile = async function () {
+    if (missing) throw new Error("missing fixture");
+    return { getMetadata: async () => [{ contentType: "application/pdf" }] } as any;
+  };
+  const attach = (confirmedActualDate?: string) => fetch(`${baseUrl}/deliveries/${delivery.id}/photos`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      objectPath: `/objects/uploads/${randomUUID()}`, fileName: "Акт 50442 22.12",
+      mimeType: "application/pdf", confirmedActualDate,
+    }),
+  });
+  const persisted = async () => (await db.select().from(deliveriesTable).where(eq(deliveriesTable.id, delivery.id)))[0];
+  try {
+    actor = otherDriver;
+    assert.equal((await attach("2026-08-16")).status, 403);
+    actor = assignedDriver;
+    assert.equal((await attach()).status, 400);
+    assert.equal((await attach("2026-08-32")).status, 400);
+    assert.equal((await attach("2026-09-16")).status, 400);
+    assert.equal((await attach("2026-08-16")).status, 400);
+    assert.equal((await persisted()).actualDate, null);
+    missing = false;
+    const attachedResponse = await attach("2026-08-16");
+    assert.equal(attachedResponse.status, 201);
+    const attached = await attachedResponse.json() as { fileName: string };
+    assert.equal(attached.fileName, "Акт 50442 22.12.pdf");
+    const storedPhoto = (await db.select().from(deliveryPhotosTable)
+      .where(eq(deliveryPhotosTable.deliveryId, delivery.id)))[0];
+    assert.equal(storedPhoto.fileName, "Акт 50442 22.12.pdf");
+    assert.equal((await persisted()).actualDate, "2026-08-16");
+    assert.equal((await persisted()).actApprovedAt, null);
+    assert.equal((await attach("2026-08-17")).status, 400);
+    assert.equal((await persisted()).actualDate, "2026-08-16");
+    await db.update(deliveriesTable).set({ actApprovedAt: new Date(), actApprovedBy: editor.id })
+      .where(eq(deliveriesTable.id, delivery.id));
+    assert.equal((await attach("2026-08-16")).status, 409);
+  } finally {
+    ObjectStorageService.prototype.getObjectEntityFile = original;
+    await db.delete(deliveryPhotosTable).where(eq(deliveryPhotosTable.deliveryId, delivery.id));
+    await db.delete(deliveriesTable).where(eq(deliveriesTable.id, delivery.id));
+    actor = admin;
+  }
 });
 
 test("маршрут отклоняет повторное прикрепление одного объекта", async () => {
@@ -3111,6 +3737,68 @@ test("водитель не может удалить акт, а редакто�
   assert.deepEqual(await alreadyDeleted.json(), {
     error: "Акт не найден",
   });
+});
+
+test("подпись отдельного акта сохраняется и доступна в списке, но закрытие и права защищены", async () => {
+  const [delivery] = await db.insert(deliveriesTable).values({
+    siteId, driverUserId: assignedDriver.id, plannedDate: "2026-09-19", actualDate: "2026-09-19",
+  }).returning({ id: deliveriesTable.id });
+  const [first, second] = await db.insert(deliveryPhotosTable).values(
+    ["one", "two"].map((name) => ({
+      deliveryId: delivery.id,
+      objectPath: `/objects/uploads/${randomUUID()}`,
+      fileName: `${name}.pdf`,
+      mimeType: "application/pdf",
+      uploadedBy: "Тест",
+    })),
+  ).returning();
+  const patch = (id: string, body: unknown) => fetch(`${baseUrl}/delivery-photos/${id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  try {
+    actor = assignedDriver;
+    assert.equal((await patch(first.id, { caption: "  Допы Коробочка  " })).status, 200);
+    const driverList = await fetch(`${baseUrl}/deliveries/${delivery.id}/photos`);
+    assert.equal(driverList.status, 200);
+    assert.equal(
+      (await driverList.json() as Array<{ id: string; caption: string | null }>).find((item) => item.id === first.id)?.caption,
+      "Допы Коробочка",
+    );
+    actor = otherDriver;
+    assert.equal((await patch(first.id, { caption: "Чужая" })).status, 403);
+    actor = readonlyLogistician;
+    assert.equal((await patch(first.id, { caption: "Чужая" })).status, 403);
+    actor = manager;
+    assert.equal((await patch(first.id, { caption: "x".repeat(201) })).status, 400);
+    assert.equal((await patch(first.id, {})).status, 400);
+    assert.equal((await patch(first.id, { caption: 2 })).status, 400);
+    assert.equal((await patch(randomUUID(), { caption: "Нет" })).status, 404);
+    assert.equal((await patch(second.id, { caption: "Химия" })).status, 200);
+    const list = await fetch(`${baseUrl}/deliveries/${delivery.id}/photos`);
+    const photos = await list.json() as Array<{ id: string; caption: string | null }>;
+    assert.equal(photos.find((item) => item.id === first.id)?.caption, "Допы Коробочка");
+    assert.equal(photos.find((item) => item.id === second.id)?.caption, "Химия");
+    const [stillOpen] = await db.select({ actApprovedAt: deliveriesTable.actApprovedAt }).from(deliveriesTable).where(eq(deliveriesTable.id, delivery.id));
+    assert.equal(stillOpen.actApprovedAt, null);
+    assert.equal((await patch(first.id, { caption: "  " })).status, 200);
+    assert.equal((await db.select().from(deliveryPhotosTable).where(eq(deliveryPhotosTable.id, first.id)))[0].caption, null);
+    await db.update(deliveryPhotosTable).set({ deletionPendingAt: new Date() }).where(eq(deliveryPhotosTable.id, first.id));
+    assert.equal((await patch(first.id, { caption: "Удалён" })).status, 404);
+    await db.update(deliveriesTable).set({ actApprovedAt: new Date(), actApprovedBy: editor.id }).where(eq(deliveriesTable.id, delivery.id));
+    actor = admin;
+    assert.equal((await patch(second.id, { caption: "Закрытый" })).status, 409);
+    actor = assignedDriver;
+    assert.equal((await patch(second.id, { caption: null })).status, 409);
+    await db.update(deliveriesTable).set({ actApprovedAt: null, actApprovedBy: null, archivedAt: new Date() }).where(eq(deliveriesTable.id, delivery.id));
+    actor = editor;
+    assert.equal((await patch(second.id, { caption: null })).status, 409);
+    const [unchanged] = await db.select().from(deliveryPhotosTable).where(eq(deliveryPhotosTable.id, second.id));
+    assert.equal(unchanged.caption, "Химия");
+  } finally {
+    await db.delete(deliveriesTable).where(eq(deliveriesTable.id, delivery.id));
+  }
 });
 
 test("при ошибке хранилища акт остаётся в базе", async () => {
@@ -3210,7 +3898,7 @@ test("automatic cleanup сохраняет обе ошибки при сбое c
   }
 });
 
-test("automatic cleanup считает серию сбоев реальным PostgreSQL upsert и сбрасывает её после успеха", async () => {
+test("cleanup health HTTP отражает порог серии сбоев PostgreSQL и восстановление", async () => {
   const firstSuccessAt = new Date("2026-09-01T06:00:00.000Z");
   const firstFailureAt = new Date("2026-09-02T06:00:00.000Z");
   const secondFailureAt = new Date("2026-09-03T06:00:00.000Z");
@@ -3224,8 +3912,18 @@ test("automatic cleanup считает серию сбоев реальным Po
     failed: 0,
   };
 
-  await db.transaction(async (tx) => {
-    await acquireDeliveryUploadCleanupStatusLock(tx);
+  actor = admin;
+  const client = await pool.connect();
+  const tx = drizzle(client);
+  const lockKey = `${DELIVERY_UPLOAD_LOCK_NAMESPACE}:${DELIVERY_UPLOAD_CLEANUP_STATUS_LOCK_NAME}`;
+  // Committed writes must be visible to the HTTP handler's separate connection.
+  // Keep the status writer locked throughout snapshot, transitions and restore.
+  try {
+    await client.query("SET lock_timeout = '5s'");
+    await client.query(
+      "SELECT pg_advisory_lock(hashtextextended($1, $2))",
+      [lockKey, DELIVERY_UPLOAD_LOCK_SEED],
+    );
     const [previousStatus] = await tx
       .select()
       .from(deliveryUploadCleanupStatusTable)
@@ -3251,6 +3949,22 @@ test("automatic cleanup считает серию сбоев реальным Po
       assert.ok(status);
       return status;
     };
+    const assertHttpHealth = async (
+      consecutiveFailures: number,
+      hasRepeatedFailures: boolean,
+      lastSuccessfulRunAt: Date,
+    ) => {
+      const response = await fetch(`${baseUrl}/audit/delivery-upload-cleanup`, {
+        signal: AbortSignal.timeout(5_000),
+      });
+      assert.equal(response.status, 200);
+      const body = await response.json() as Record<string, unknown>;
+      assert.equal(body.consecutiveFailures, consecutiveFailures);
+      assert.equal(body.hasRepeatedFailures, hasRepeatedFailures);
+      assert.equal(body.lastSuccessfulRunAt, lastSuccessfulRunAt.toISOString());
+      assert.equal(body.status, consecutiveFailures === 0 ? "success" : "failed");
+      assert.equal(body.failureKind, consecutiveFailures === 0 ? "none" : "list_timeout");
+    };
 
     try {
       await writeStatus({
@@ -3274,6 +3988,7 @@ test("automatic cleanup считает серию сбоев реальным Po
         firstFailure.lastSuccessfulRunAt?.getTime(),
         firstSuccessAt.getTime(),
       );
+      await assertHttpHealth(1, false, firstSuccessAt);
 
       await writeStatus({
         lastRunAt: secondFailureAt,
@@ -3288,6 +4003,7 @@ test("automatic cleanup считает серию сбоев реальным Po
         secondFailure.lastSuccessfulRunAt?.getTime(),
         firstSuccessAt.getTime(),
       );
+      await assertHttpHealth(2, true, firstSuccessAt);
 
       await writeStatus({
         lastRunAt: recoveredAt,
@@ -3303,6 +4019,7 @@ test("automatic cleanup считает серию сбоев реальным Po
         recovered.lastSuccessfulRunAt?.getTime(),
         recoveredAt.getTime(),
       );
+      await assertHttpHealth(0, false, recoveredAt);
     } finally {
       await tx
         .delete(deliveryUploadCleanupStatusTable)
@@ -3313,7 +4030,11 @@ test("automatic cleanup считает серию сбоев реальным Po
           .values(previousStatus);
       }
     }
-  });
+  } finally {
+    // Destroy the dedicated connection: session locks/settings must never leak
+    // into the pool, including when an assertion or restoration fails.
+    client.release(true);
+  }
 });
 
 test("cleanup завершает tombstone после сбоя БД уже удалённого файла", async () => {
@@ -4271,210 +4992,63 @@ test("cleanup не удаляет акт архивированной доста
   assert.ok(remainingDelivery.archivedAt);
 });
 
-test("второй экземпляр API пропускает уборку, пока первый удерживает global lock", async () => {
+test("cleanup только сообщает о незарегистрированном объекте и сохраняет его", async () => {
   const objectPath = `/objects/uploads/${randomUUID()}`;
-  let releaseDelete!: () => void;
-  continueDelete = new Promise<void>((resolve) => {
-    releaseDelete = resolve;
-  });
-  const deleteStarted = new Promise<void>((resolve) => {
-    notifyDeleteStarted = resolve;
-  });
-  pausedDeletePath = objectPath;
-  const dependencies = cleanupDependencies(objectPath);
-
-  const firstRun = runLiveDeliveryUploadCleanup(dependencies, {
-    minimumAgeHours: 1,
-  });
-  await deleteStarted;
-
-  let releaseBeforeFailure = true;
-  try {
-    const secondRun = await Promise.race([
-      runLiveDeliveryUploadCleanup(dependencies, {
-        minimumAgeHours: 1,
-      }),
-      new Promise<"timeout">((resolve) =>
-        setTimeout(() => resolve("timeout"), 1_000),
-      ),
-    ]);
-    assert.notEqual(secondRun, "timeout");
-    assert.equal(secondRun, null);
-    releaseBeforeFailure = false;
-  } finally {
-    releaseDelete();
-  }
-
-  const firstSummary = await firstRun;
-  pausedDeletePath = null;
-  notifyDeleteStarted = null;
-  continueDelete = null;
-
-  assert.equal(releaseBeforeFailure, false);
-  assert.equal(firstSummary?.deleted, 1);
-  assert.equal(deletedObjectPaths.includes(objectPath), true);
-});
-
-test("cleanup ждёт path lock и не удаляет одновременно прикреплённый акт", async () => {
-  actor = editor;
-  const [delivery] = await db
-    .insert(deliveriesTable)
-    .values({
-      siteId,
-      driverUserId: assignedDriver.id,
-      plannedDate: "2026-09-16",
-      actualDate: "2026-09-16",
-    })
-    .returning({ id: deliveriesTable.id });
-  const objectPath = `/objects/uploads/${randomUUID()}`;
-  const originalGetObjectEntityFile =
-    ObjectStorageService.prototype.getObjectEntityFile;
-  let releaseMetadata!: () => void;
-  const continueMetadata = new Promise<void>((resolve) => {
-    releaseMetadata = resolve;
-  });
-  let notifyMetadataStarted!: () => void;
-  const metadataStarted = new Promise<void>((resolve) => {
-    notifyMetadataStarted = resolve;
-  });
-  ObjectStorageService.prototype.getObjectEntityFile = async function (
-    requestedPath,
-  ) {
-    assert.equal(requestedPath, objectPath);
-    return {
-      getMetadata: async () => {
-        notifyMetadataStarted();
-        await continueMetadata;
-        return [{ contentType: "application/pdf" }];
-      },
-    } as never;
-  };
-
-  const attachRequest = fetch(`${baseUrl}/deliveries/${delivery.id}/photos`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      objectPath,
-      fileName: "конкурентный-акт.pdf",
-      mimeType: "application/pdf",
-    }),
-  });
-  await metadataStarted;
-
-  const cleanupRun = runLiveDeliveryUploadCleanup(
+  const summary = await runLiveDeliveryUploadCleanup(
     cleanupDependencies(objectPath),
     { minimumAgeHours: 1 },
   );
-  const cleanupState = await Promise.race([
-    cleanupRun.then(() => "finished"),
-    new Promise<"blocked">((resolve) =>
-      setTimeout(() => resolve("blocked"), 100),
-    ),
-  ]);
-  assert.equal(cleanupState, "blocked");
-
-  releaseMetadata();
-  const [attachResponse, cleanupSummary] = await Promise.all([
-    attachRequest,
-    cleanupRun,
-  ]);
-  ObjectStorageService.prototype.getObjectEntityFile =
-    originalGetObjectEntityFile;
-
-  assert.equal(attachResponse.status, 201);
-  assert.equal(cleanupSummary?.deleted, 0);
-  assert.equal(cleanupSummary?.raceSkipped, 1);
+  assert.equal(summary?.candidates, 1);
+  assert.equal(summary?.preserved, 1);
+  assert.equal(summary?.deleted, 0);
   assert.equal(deletedObjectPaths.includes(objectPath), false);
-  const attachedPhotos = await db
-    .select({ objectPath: deliveryPhotosTable.objectPath })
-    .from(deliveryPhotosTable)
-    .where(eq(deliveryPhotosTable.objectPath, objectPath));
-  assert.deepEqual(attachedPhotos, [{ objectPath }]);
 });
 
-test("прикрепление ждёт path lock и не ссылается на удалённый cleanup объект", async () => {
-  actor = editor;
-  const [delivery] = await db
-    .insert(deliveriesTable)
-    .values({
-      siteId,
-      driverUserId: assignedDriver.id,
-      plannedDate: "2026-09-14",
-      actualDate: "2026-09-14",
-    })
-    .returning({ id: deliveriesTable.id });
-  const objectPath = `/objects/uploads/${randomUUID()}`;
-  const originalGetObjectEntityFile =
-    ObjectStorageService.prototype.getObjectEntityFile;
-  ObjectStorageService.prototype.getObjectEntityFile = async function (
-    requestedPath,
-  ) {
-    assert.equal(requestedPath, objectPath);
-    if (deletedObjectPaths.includes(requestedPath)) {
-      throw new Error("object no longer exists");
+test("стандартные доставки создаются без продукции и повтор запроса не создаёт дубль", async () => {
+  actor = deliveriesOnlyLogistician;
+  const [source] = await db.insert(deliveriesTable).values({
+    siteId, driverUserId: assignedDriver.id, plannedDate: "2098-11-10",
+    scheduleMonth: "2098-11", deliveryType: "коробочка",
+  }).returning();
+  const addedTypes = await db.insert(deliveryTypesTable)
+    .values(["закрытие", "открывашка", "отмывка"].map(name => ({ name })))
+    .onConflictDoNothing().returning();
+  const childIds: string[] = [];
+  const orderIds: string[] = [];
+  const post = (data: unknown) => fetch(`${baseUrl}/deliveries/${source.id}/additional-order`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data),
+  });
+  try {
+    for (const deliveryType of ["закрытие", "открывашка", "отмывка"]) {
+      const data = { requestId: randomUUID(), deliveryType, items: [] };
+      childIds.push(data.requestId);
+      const response = await post(data);
+      assert.equal(response.status, 201);
+      const result = await response.json() as { orderId: string; deliveryId: string };
+      orderIds.push(result.orderId);
+      assert.equal(result.deliveryId, data.requestId);
+      const items = await db.select().from(orderItemsTable).where(eq(orderItemsTable.orderId, result.orderId));
+      assert.equal(items.length, 0);
+      const [child] = await db.select().from(deliveriesTable).where(eq(deliveriesTable.id, result.deliveryId));
+      assert.equal(child.deliveryType, deliveryType);
+      assert.equal(child.driverUserId, assignedDriver.id);
+      const retry = await post(data);
+      assert.equal(retry.status, 200);
+      assert.deepEqual(await retry.json(), result);
+      const invalid = await post({ ...data, requestId: randomUUID(), items: [{ productId: randomUUID(), quantity: 1, price: 0 }] });
+      assert.equal(invalid.status, 400);
     }
-    return {
-      getMetadata: async () => [{ contentType: "application/pdf" }],
-    } as never;
-  };
-  let releaseDelete!: () => void;
-  continueDelete = new Promise<void>((resolve) => {
-    releaseDelete = resolve;
-  });
-  const deleteStarted = new Promise<void>((resolve) => {
-    notifyDeleteStarted = resolve;
-  });
-  pausedDeletePath = objectPath;
-
-  const cleanupRun = runLiveDeliveryUploadCleanup(
-    cleanupDependencies(objectPath),
-    { minimumAgeHours: 1 },
-  );
-  await deleteStarted;
-
-  const attachRequest = fetch(`${baseUrl}/deliveries/${delivery.id}/photos`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      objectPath,
-      fileName: "уже-удалённый-акт.pdf",
-      mimeType: "application/pdf",
-    }),
-  });
-  const attachState = await Promise.race([
-    attachRequest.then(() => "finished"),
-    new Promise<"blocked">((resolve) =>
-      setTimeout(() => resolve("blocked"), 100),
-    ),
-  ]);
-  assert.equal(attachState, "blocked");
-
-  releaseDelete();
-  const [cleanupSummary, attachResponse] = await Promise.all([
-    cleanupRun,
-    attachRequest,
-  ]);
-  ObjectStorageService.prototype.getObjectEntityFile =
-    originalGetObjectEntityFile;
-  pausedDeletePath = null;
-  notifyDeleteStarted = null;
-  continueDelete = null;
-
-  assert.equal(cleanupSummary?.deleted, 1);
-  assert.equal(attachResponse.status, 400);
-  assert.match(
-    String(((await attachResponse.json()) as { error?: string }).error),
-    /не найден/,
-  );
-  assert.equal(deletedObjectPaths.includes(objectPath), true);
-  const brokenReferences = await db
-    .select({ objectPath: deliveryPhotosTable.objectPath })
-    .from(deliveryPhotosTable)
-    .where(eq(deliveryPhotosTable.objectPath, objectPath));
-  assert.deepEqual(brokenReferences, []);
+    const emptyGoods = await post({ requestId: randomUUID(), deliveryType: "доп.заказ", items: [] });
+    assert.equal(emptyGoods.status, 400);
+  } finally {
+    if (childIds.length) await db.delete(deliveriesTable).where(inArray(deliveriesTable.id, childIds));
+    if (orderIds.length) await db.delete(ordersTable).where(inArray(ordersTable.id, orderIds));
+    await db.delete(deliveriesTable).where(eq(deliveriesTable.id, source.id));
+    if (addedTypes.length) await db.delete(deliveryTypesTable).where(inArray(deliveryTypesTable.id, addedTypes.map(type => type.id)));
+  }
 });
 
-test("дополнительный заказ атомарен, идемпотентен и сохраняет независимую доставку", async () => {
+test("дополнительный заказ того же типа атомарен, идемпотентен и сохраняет независимую доставку", async () => {
   const sourceType = `Основной интеграционный тип ${randomUUID()}`;
   const additionalType = `Дополнительный интеграционный тип ${randomUUID()}`;
   const productName = `Интеграционный товар ${randomUUID()}`;
@@ -4503,7 +5077,7 @@ test("дополнительный заказ атомарен, идемпоте
       plannedDate: "2099-01-10",
       correctedPlannedDate: "2099-01-11",
       scheduleMonth: "2099-01",
-      deliveryType: sourceType,
+      deliveryType: additionalType,
       logisticianNote: "Исходная заметка логиста",
     })
     .returning();
@@ -4605,6 +5179,22 @@ test("дополнительный заказ атомарен, идемпоте
     assert.equal(children[0].actApprovedBy, null);
     assert.equal(children[0].note, null);
     assert.equal(children[0].archivedAt, null);
+
+    const [sourceSiteSnapshot] = await db
+      .select({ name: sitesTable.name, address: sitesTable.address })
+      .from(sitesTable)
+      .where(eq(sitesTable.id, siteId));
+    const [additionalOrder] = await db
+      .select({
+        siteId: ordersTable.siteId,
+        siteName: ordersTable.siteName,
+        siteAddress: ordersTable.siteAddress,
+      })
+      .from(ordersTable)
+      .where(eq(ordersTable.id, orderId));
+    assert.equal(additionalOrder.siteId, siteId);
+    assert.equal(additionalOrder.siteName, sourceSiteSnapshot.name);
+    assert.equal(additionalOrder.siteAddress, sourceSiteSnapshot.address);
 
     const childItems = await db
       .select()

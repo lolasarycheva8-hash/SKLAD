@@ -53,7 +53,7 @@ export function buildAdditionalOrderMatrixRows<
     row.deliveries.push(delivery);
     row.hasAdditionalOrder =
       row.hasAdditionalOrder ||
-      Boolean(delivery.hasAdditionalOrders || isAdditionalChild(delivery));
+      isAdditionalChild(delivery);
     if (isAdditionalChild(delivery)) {
       row.additionalOrderDeliveries.push(delivery);
     }

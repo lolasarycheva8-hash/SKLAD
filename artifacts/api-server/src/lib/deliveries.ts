@@ -1,4 +1,5 @@
-import { and, count, eq, inArray, isNull } from "drizzle-orm";
+import { safeMonth } from "./date-range";
+import { and, count, eq, inArray, isNull, or } from "drizzle-orm";
 import {
   db,
   deliveriesTable,
@@ -6,18 +7,15 @@ import {
   orderItemsTable,
   productsTable,
 } from "@workspace/db";
+import { moscowDateISO } from "./calendar-month.ts";
+export { currentMonth, monthRange } from "./calendar-month.ts";
 
 export type DeliveryStatus = "pending" | "on_time" | "late" | "overdue";
 
 // Local business date in Moscow time (users are Russian): avoids off-by-one
 // around midnight compared to UTC-based toISOString().
 export function todayLocalISO(): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Moscow",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+  return moscowDateISO();
 }
 
 function todayISO(): string {
@@ -64,6 +62,9 @@ export function toDeliveryDto(
     siteId: row.siteId,
     siteName,
     siteAddress,
+    ...(enrichment?.tradeNetworkName !== undefined
+      ? { tradeNetworkName: enrichment.tradeNetworkName }
+      : {}),
     clientId: enrichment?.clientId ?? null,
     clientName: enrichment?.clientName ?? null,
     ...(managerContact ? { managerContact } : {}),
@@ -74,7 +75,10 @@ export function toDeliveryDto(
     plannedDate: row.plannedDate,
     correctedPlannedDate: row.correctedPlannedDate,
     deliveryType: row.deliveryType,
-    scheduleMonth: row.scheduleMonth,
+    additionalOrderStatus: row.additionalOrderStatus ?? null,
+    confirmReason: row.confirmReason ?? null,
+    rejectReason: row.rejectReason ?? null,
+    scheduleMonth: safeMonth(row.scheduleMonth),
     actualDate: row.actualDate,
     actApprovedAt: row.actApprovedAt,
     actApprovedBy: row.actApprovedBy,
@@ -111,6 +115,7 @@ export type AdditionalOrderItemDto = {
 };
 
 export type DeliveryDtoEnrichment = {
+  tradeNetworkName?: string | null;
   clientId?: string | null;
   clientName?: string | null;
   additionalOrderItems?: AdditionalOrderItemDto[];
@@ -124,9 +129,22 @@ export type DeliveryDtoEnrichment = {
  */
 export async function deliveryDtoEnrichmentMap(
   deliveryIds: string[],
+  options: { excludeUnconfirmedAdditionalOrders?: boolean } = {},
 ): Promise<Map<string, DeliveryDtoEnrichment>> {
   if (deliveryIds.length === 0) return new Map();
 
+  const childConditions = [
+    inArray(deliveriesTable.parentDeliveryId, deliveryIds),
+    isNull(deliveriesTable.archivedAt),
+  ];
+  if (options.excludeUnconfirmedAdditionalOrders) {
+    childConditions.push(
+      or(
+        isNull(deliveriesTable.additionalOrderStatus),
+        eq(deliveriesTable.additionalOrderStatus, "confirmed"),
+      )!,
+    );
+  }
   const children = await db
     .select({
       id: deliveriesTable.id,
@@ -134,12 +152,7 @@ export async function deliveryDtoEnrichmentMap(
       orderId: deliveriesTable.orderId,
     })
     .from(deliveriesTable)
-    .where(
-      and(
-        inArray(deliveriesTable.parentDeliveryId, deliveryIds),
-        isNull(deliveriesTable.archivedAt),
-      ),
-    );
+    .where(and(...childConditions));
   const childrenByParent = new Map<string, typeof children>();
   for (const child of children) {
     if (!child.parentDeliveryId) continue;
@@ -227,15 +240,4 @@ export async function photosCountMap(
     )
     .groupBy(deliveryPhotosTable.deliveryId);
   return new Map(rows.map((r) => [r.deliveryId, Number(r.cnt)]));
-}
-
-export function monthRange(month: string): { start: string; end: string } {
-  const [year, mon] = month.split("-").map(Number);
-  const start = `${month}-01`;
-  const end = new Date(Date.UTC(year, mon, 1)).toISOString().slice(0, 10);
-  return { start, end };
-}
-
-export function currentMonth(): string {
-  return todayISO().slice(0, 7);
 }

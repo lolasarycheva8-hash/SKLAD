@@ -1,52 +1,75 @@
+import { ApiError } from "@workspace/api-client-react";
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import "./select-jsdom-compat";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   setLocation: vi.fn(),
   createSite: vi.fn(),
+  createSiteOptions: undefined as any,
   createTradeName: vi.fn(),
   reopenSite: vi.fn(),
+  createTradeNameOptions: undefined as any,
+  deleteTradeNameOptions: undefined as any,
+  toast: vi.fn(),
   isAdmin: false,
   role: "manager",
   canEditSites: false,
   search: "?clientId=client-1&clientName=%D0%9F%D0%B5%D1%80%D0%B2%D1%8B%D0%B9%20%D0%BA%D0%BB%D0%B8%D0%B5%D0%BD%D1%82",
+  downloadTemplate: vi.fn(),
 }));
 
-vi.mock("@workspace/api-client-react", () => {
+vi.mock("@/lib/excel-import", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/excel-import")>(),
+  downloadTemplate: mocks.downloadTemplate,
+}));
+
+vi.mock("@workspace/api-client-react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@workspace/api-client-react")>();
   const mutation = () => ({
     isPending: false,
     mutate: vi.fn(),
     mutateAsync: vi.fn(),
   });
   return {
+    ...actual,
     getGetLegacyDriverAssignmentsQueryKey: () => ["legacy-drivers"],
     getListSiteChangeRequestsQueryKey: () => ["site-change-requests"],
     getListSitesQueryKey: () => ["sites"],
     getListSiteBranchLookupQueryKey: () => ["site-branch-lookup"],
     getListTradeNamesQueryKey: () => ["trade-names"],
     useApproveSiteChangeRequest: mutation,
-    useCreateSite: () => ({
+    useCreateSite: (options: unknown) => {
+      mocks.createSiteOptions = options;
+      return ({
       isPending: false,
       mutate: mocks.createSite,
-    }),
+    });
+    },
     useCreateSitesBulk: mutation,
-    useCreateTradeName: () => ({
+    useCreateTradeName: (options: any) => {
+      mocks.createTradeNameOptions = options;
+      return ({
       isPending: false,
       mutate: vi.fn(),
       mutateAsync: mocks.createTradeName,
-    }),
+      });
+    },
     useDeleteSite: mutation,
-    useDeleteTradeName: mutation,
+    useDeleteTradeName: (options: any) => {
+      mocks.deleteTradeNameOptions = options;
+      return mutation();
+    },
     useGetLegacyDriverAssignments: () => ({ data: [] }),
-    useListDeliveryTypes: () => ({ data: [] }),
-    useListDrivers: () => ({ data: [], refetch: vi.fn() }),
+    useListDeliveryTypes: () => ({ data: [{ id: "delivery-type-1", name: "коробочка" }] }),
+    useListDrivers: () => ({ data: [], refetch: vi.fn().mockResolvedValue({ data: [], isError: false }) }),
     useListOrderClientLookup: () => ({
       data: [{ id: "client-1", name: "Первый клиент" }],
       isLoading: false,
       isFetching: false,
-      refetch: vi.fn(),
+      refetch: vi.fn().mockResolvedValue({ data: [{ id: "client-1", name: "Первый клиент" }], isError: false }),
     }),
     useListSiteBranchLookup: () => ({
       data: [{ name: "Северный куст" }, { name: "Южный куст" }],
@@ -101,10 +124,11 @@ vi.mock("wouter", () => ({
 }));
 
 vi.mock("@/hooks/use-toast", () => ({
-  useToast: () => ({ toast: vi.fn() }),
+  useToast: () => ({ toast: mocks.toast }),
 }));
 
 vi.mock("@/hooks/use-permissions", () => ({
+  isLogisticianRole: (role: string) => role === "logistician" || role === "manager",
   usePermissions: () => ({
     canEdit: (section: string) => mocks.isAdmin || (section === "sites" && mocks.canEditSites),
     isAdmin: mocks.isAdmin,
@@ -280,6 +304,37 @@ it("логист может открыть добавление объекта �
   expect(mocks.setLocation).toHaveBeenCalledWith("/sites");
 });
 
+it("подставляет очередь из отчёта и продвигается только после успешного сохранения", () => {
+  mocks.isAdmin = true;
+  mocks.canEditSites = true;
+  mocks.search = "?add=1&fromDeliveryImport=1&month=2026-09&importMode=add&missingSite=Первый&missingSite=Второй";
+  const view = render(<Sites />);
+  expect((screen.getByTestId("input-site-name") as HTMLInputElement).value).toBe("Первый");
+  // Apply the navigation as the real router would, including removal of add=1.
+  mocks.search = mocks.setLocation.mock.lastCall![0].split("?")[1];
+  view.rerender(<Sites />);
+  fireEvent.change(screen.getByTestId("input-site-address"), { target: { value: "Адрес первого" } });
+  act(() => mocks.createSiteOptions.mutation.onError(new Error("Не сохранено")));
+  expect((screen.getByTestId("input-site-name") as HTMLInputElement).value).toBe("Первый");
+  expect((screen.getByTestId("input-site-address") as HTMLInputElement).value).toBe("Адрес первого");
+
+  act(() => mocks.createSiteOptions.mutation.onSuccess());
+  mocks.search = mocks.setLocation.mock.lastCall![0].split("?")[1];
+  view.rerender(<Sites />);
+  expect((screen.getByTestId("input-site-name") as HTMLInputElement).value).toBe("Второй");
+  expect((screen.getByTestId("input-site-address") as HTMLInputElement).value).toBe("");
+  expect(new URLSearchParams(mocks.search).getAll("missingSite")).toEqual(["Второй"]);
+
+  act(() => mocks.createSiteOptions.mutation.onSuccess());
+  mocks.search = mocks.setLocation.mock.lastCall![0].split("?")[1];
+  view.rerender(<Sites />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(new URLSearchParams(mocks.search).getAll("missingSite")).toEqual([]);
+  expect(screen.getByTestId("sites-delivery-import-hint").textContent).toContain("Excel-файл");
+  fireEvent.click(screen.getByTestId("button-return-to-delivery-import"));
+  expect(mocks.setLocation).toHaveBeenLastCalledWith("/deliveries?resumeImport=1&importMode=add&month=2026-09");
+});
+
 it.each(["manager", "logistician", "driver"])(
   "роль %s без права редактировать объекты не получает добавление даже по ссылке",
   (role) => {
@@ -299,6 +354,23 @@ it("администратор сохраняет доступ к добавле
   render(<Sites />);
   fireEvent.click(screen.getByTestId("button-add-site"));
   expect(screen.getByRole("dialog").textContent).toContain("Новый объект");
+});
+
+it("импорт объектов доступен после скачивания шаблона со списком клиентов", async () => {
+  mocks.isAdmin = true;
+  mocks.role = "admin";
+  render(<Sites />);
+  expect((screen.getByTestId("button-import-sites") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByTestId("button-download-template-sites"));
+  await waitFor(() => expect((screen.getByTestId("button-import-sites") as HTMLButtonElement).disabled).toBe(false));
+  expect(mocks.downloadTemplate).toHaveBeenCalledWith(
+    expect.any(Array), "шаблон-объекты.xlsx",
+    expect.arrayContaining([expect.objectContaining({
+      dropdownForHeader: "Клиент",
+      allowBlank: false,
+      rows: [{ "Название клиента": "Первый клиент", "Контакт": "" }],
+    })]),
+  );
 });
 
 it.each(["admin", "logistician"] as const)(
@@ -353,6 +425,88 @@ it.each(["admin", "logistician"] as const)(
   },
 );
 
+it("сбрасывает черновики и ошибку справочника после закрытия и повторного открытия формы", async () => {
+  const user = userEvent.setup();
+  mocks.isAdmin = true;
+  mocks.role = "admin";
+  mocks.createTradeName.mockRejectedValueOnce(
+    new Error("Не удалось создать торговое название"),
+  );
+  render(<Sites />);
+
+  await user.click(screen.getByTestId("button-add-site"));
+  await selectOption("select-site-branch", "Создать новый");
+  fireEvent.change(screen.getByTestId("input-new-site-branch"), {
+    target: { value: "Черновик куста" },
+  });
+  await selectOption("select-site-customer", "Создать новый");
+  fireEvent.change(screen.getByTestId("input-new-site-customer"), {
+    target: { value: "Черновик названия" },
+  });
+  fireEvent.click(screen.getByTestId("button-create-site-customer"));
+  await waitFor(() =>
+    expect(
+      screen.getByText("Не удалось создать торговое название"),
+    ).toBeTruthy(),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.click(screen.getByTestId("button-add-site"));
+
+  expect(screen.queryByTestId("input-new-site-branch")).toBeNull();
+  expect(screen.queryByTestId("input-new-site-customer")).toBeNull();
+  expect(
+    screen.queryByText("Не удалось создать торговое название"),
+  ).toBeNull();
+  expect(screen.getByTestId("select-site-branch").textContent).toContain(
+    "Выберите из списка",
+  );
+  expect(screen.getByTestId("select-site-customer").textContent).toContain(
+    "Выберите из списка",
+  );
+});
+
+it("выбирает торговое название только после завершения отложенного создания", async () => {
+  const user = userEvent.setup();
+  let resolveCreate!: (value: { id: string; name: string }) => void;
+  const deferredCreate = new Promise<{ id: string; name: string }>((resolve) => {
+    resolveCreate = resolve;
+  });
+  mocks.isAdmin = true;
+  mocks.role = "admin";
+  mocks.createTradeName.mockImplementationOnce(() => deferredCreate);
+  render(<Sites />);
+
+  await user.click(screen.getByTestId("button-add-site"));
+  await selectOption("select-site-branch", "Создать новый");
+  fireEvent.change(screen.getByTestId("input-new-site-branch"), {
+    target: { value: "Новый куст" },
+  });
+  fireEvent.click(screen.getByTestId("button-create-site-branch"));
+  await selectOption("select-site-customer", "Создать новый");
+  fireEvent.change(screen.getByTestId("input-new-site-customer"), {
+    target: { value: "Отложенное название" },
+  });
+  fireEvent.click(screen.getByTestId("button-create-site-customer"));
+
+  expect(
+    (screen.getByTestId("input-new-site-customer") as HTMLInputElement)
+      .disabled,
+  ).toBe(true);
+  expect(screen.getByTestId("select-site-customer").textContent).not.toContain(
+    "Название из API",
+  );
+
+  resolveCreate({ id: "trade-name-deferred", name: "Название из API" });
+  await waitFor(() =>
+    expect(screen.getByTestId("select-site-customer").textContent).toContain(
+      "Название из API",
+    ),
+  );
+  expect(screen.queryByTestId("input-new-site-customer")).toBeNull();
+});
+
 it("при создании отправляет обрезанные значения куста и торгового названия", async () => {
   const user = userEvent.setup();
   mocks.isAdmin = true;
@@ -378,11 +532,17 @@ it("при создании отправляет обрезанные значе
     ),
   );
 
+  // Без типа поставки объект не создаётся.
+  fireEvent.submit(screen.getByTestId("button-submit-site").closest("form")!);
+  expect(mocks.createSite).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByTestId("select-site-delivery-type"), { target: { value: "коробочка" } });
+
   fireEvent.submit(screen.getByTestId("button-submit-site").closest("form")!);
   expect(mocks.createSite).toHaveBeenCalledWith({
     data: expect.objectContaining({
       branch: "Новый куст",
       customer: "Название из API",
+      deliveryType: "коробочка",
     }),
   });
 });
@@ -415,5 +575,22 @@ it.each(["branch", "customer"] as const)(
     fireEvent.change(screen.getByTestId(`input-new-site-${requiredLookup}`), { target: { value: "   " } });
     fireEvent.submit(form);
     expect(mocks.createSite).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["createTradeNameOptions", "deleteTradeNameOptions"] as const)(
+  "%s показывает текст сервера без HTTP-префикса",
+  (key) => {
+    render(<Sites />);
+    act(() => mocks[key].mutation.onError(new ApiError(
+      new Response(null, { status: 409 }),
+      { detail: "Торговое название используется" },
+      { method: "POST", url: "/api/trade-names" },
+    )));
+    expect(mocks.toast).toHaveBeenCalledWith({
+      title: "Ошибка",
+      description: "Торговое название используется",
+      variant: "destructive",
+    });
   },
 );

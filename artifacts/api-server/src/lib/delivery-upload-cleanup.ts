@@ -20,7 +20,9 @@ import {
 export const DEFAULT_DELIVERY_UPLOAD_RETENTION_HOURS = 24;
 export const DEFAULT_DELIVERY_UPLOAD_CLEANUP_INTERVAL_HOURS = 6;
 export const DEFAULT_DELIVERY_UPLOAD_CLEANUP_INITIAL_DELAY_SECONDS = 60;
-export const DEFAULT_DELIVERY_UPLOAD_STORAGE_LIST_TIMEOUT_MS = 30_000;
+// A listing spans multiple storage pages. Allow slow responses, but retain a
+// hard deadline and abort so a stalled request cannot hold the global lock.
+export const DEFAULT_DELIVERY_UPLOAD_STORAGE_LIST_TIMEOUT_MS = 120_000;
 export const DEFAULT_DELIVERY_UPLOAD_STORAGE_FINALIZATION_TIMEOUT_MS = 30_000;
 
 export class DeliveryUploadStorageListTimeoutError extends Error {
@@ -131,11 +133,6 @@ export interface LiveDeliveryUploadCleanupDependencies {
   ) => Promise<T | null>;
   listUploads: (signal: AbortSignal) => Promise<DeliveryUploadObject[]>;
   listReferencedObjectPaths: (database: any) => Promise<Iterable<string>>;
-  isObjectPathReferenced: (
-    transaction: any,
-    objectPath: string,
-  ) => Promise<boolean>;
-  deleteObject: (objectPath: string, signal?: AbortSignal) => Promise<boolean>;
   storageListTimeoutMs?: number;
   resumePendingDeletions?: (
     database: any,
@@ -210,30 +207,21 @@ function sanitizeCleanupFailureForLog(
 }
 
 function logEvent(logger: CleanupLogger, event: ReconciliationEvent): void {
-  if (event.type === "failure") {
-    logger.error(
-      sanitizeCleanupFailureForLog({
-        objectPath: event.object.objectPath,
-        error: event.error,
-      }),
-      "Delivery upload cleanup object deletion failed",
-    );
-  } else {
-    logger.debug(
-      {
-        objectPath: sanitizePrivateStorageObjectPath(
-          event.object.objectPath,
-        ),
-        event: event.type,
-      },
-      "Delivery upload cleanup object processed",
-    );
-  }
+  logger.debug(
+    {
+      objectPath: sanitizePrivateStorageObjectPath(
+        event.object.objectPath,
+      ),
+      event: event.type,
+    },
+    "Delivery upload cleanup object processed",
+  );
 }
 
 /**
- * Executes an actual cleanup run. The global advisory lock, reference reads,
- * path locks, rechecks, and object deletes all use one transaction connection.
+ * Reconciles upload visibility and, in live mode, resumes only durable
+ * tombstones created by an authorized delete flow. Unregistered objects are
+ * always report-only because another database may own the shared namespace.
  */
 export async function runDeliveryUploadCleanup(
   dependencies: LiveDeliveryUploadCleanupDependencies,
@@ -265,7 +253,12 @@ export async function runDeliveryUploadCleanup(
       () => new DeliveryUploadStorageListTimeoutError(storageListTimeoutMs),
     );
     dependencies.logger.info(
-      { event: "start", dryRun, minimumAgeHours: options.minimumAgeHours ?? 24 },
+      {
+        event: "start",
+        dryRun,
+        orphanDisposition: "report-only",
+        minimumAgeHours: options.minimumAgeHours ?? 24,
+      },
       "Delivery upload cleanup started",
     );
     const reconciliationSummary = await reconcileDeliveryUploads(
@@ -273,21 +266,9 @@ export async function runDeliveryUploadCleanup(
         listUploads: async () => uploads,
         listReferencedObjectPaths: () =>
           dependencies.listReferencedObjectPaths(database),
-        deleteIfUnreferenced: async (objectPath) => {
-          return database.transaction(async (transaction: any) => {
-            await acquireDeliveryUploadLock(transaction, objectPath);
-            if (
-              await dependencies.isObjectPathReferenced(transaction, objectPath)
-            ) {
-              return "raceSkipped";
-            }
-            await dependencies.deleteObject(objectPath);
-            return "deleted";
-          });
-        },
         onEvent: (event) => logEvent(dependencies.logger, event),
       },
-      { dryRun, minimumAgeHours: options.minimumAgeHours },
+      { minimumAgeHours: options.minimumAgeHours },
     );
     const summary = mergePendingDeletionSummary(
       reconciliationSummary,
@@ -324,6 +305,7 @@ export async function runLiveDeliveryUploadCleanup(
 
 export interface DeliveryUploadSchedulerDependencies {
   runCleanup: () => Promise<unknown>;
+  getNextDelayMs?: () => number;
   logger: CleanupLogger;
   setTimeout: (callback: () => void, delayMs: number) => { unref: () => void };
   clearTimeout: (timer: { unref: () => void }) => void;
@@ -335,6 +317,7 @@ export interface DeliveryUploadScheduler {
 
 export interface DeliveryUploadCleanupCoordinator {
   runIfDue: () => Promise<void>;
+  getNextDelayMs: () => number;
 }
 
 /**
@@ -348,17 +331,26 @@ export function createDeliveryUploadCleanupCoordinator(
 ): DeliveryUploadCleanupCoordinator {
   let nextDueAt = now();
   let inFlight: Promise<void> | undefined;
-  const retryDelayMs = Math.min(60_000, config.intervalHours * 60 * 60 * 1000);
+  let failures = 0;
+  const intervalMs = config.intervalHours * 60 * 60 * 1000;
   return {
+    getNextDelayMs: () => Math.max(1, nextDueAt - now()),
     runIfDue: () => {
       if (inFlight) return inFlight;
       if (now() < nextDueAt) return Promise.resolve();
       inFlight = Promise.resolve()
         .then(() => dependencies.runCleanup())
         .then(() => {
-          nextDueAt = now() + config.intervalHours * 60 * 60 * 1000;
+          failures = 0;
+          nextDueAt = now() + intervalMs;
         })
         .catch((error) => {
+          failures += 1;
+          const retryDelayMs = Math.min(
+            60_000 * 2 ** Math.min(failures - 1, 4),
+            15 * 60_000,
+            intervalMs,
+          );
           nextDueAt = now() + retryDelayMs;
           dependencies.logger.error(
             { err: error, retryDelayMs },
@@ -404,7 +396,12 @@ export function startDeliveryUploadCleanupScheduler(
       dependencies.logger.error({ err: error }, "Delivery upload cleanup failed");
     } finally {
       running = false;
-      if (!stopped) schedule(config.intervalHours * 60 * 60 * 1000);
+      if (!stopped) {
+        schedule(
+          dependencies.getNextDelayMs?.() ??
+            config.intervalHours * 60 * 60 * 1000,
+        );
+      }
     }
   };
   schedule(config.initialDelaySeconds * 1000);
@@ -493,15 +490,6 @@ export function createProductionDeliveryUploadCleanupDependencies(
         .from(deliveryPhotosTable);
       return rows.map(({ objectPath }: { objectPath: string }) => objectPath);
     },
-    isObjectPathReferenced: async (transaction, objectPath) => {
-      const [row] = await transaction
-        .select({ objectPath: deliveryPhotosTable.objectPath })
-        .from(deliveryPhotosTable)
-        .where(eq(deliveryPhotosTable.objectPath, objectPath))
-        .limit(1);
-      return row !== undefined;
-    },
-    deleteObject: (objectPath) => objectStorage.deleteObjectEntity(objectPath),
     resumePendingDeletions: async (database) => {
       const summary: PendingDeletionResumeSummary = {
         candidates: 0,

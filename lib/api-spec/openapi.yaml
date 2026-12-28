@@ -31,6 +31,165 @@ tags:
   - name: users
     description: App user role/permission management
 paths:
+  /deliveries/schedule-review:
+    post:
+      operationId: reviewDeliverySchedule
+      tags: [deliveries]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScheduleReviewInput"
+      responses:
+        "200":
+          description: Предпросмотр или результат безопасного обновления
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduleReviewResult"
+        "409":
+          description: График изменился; повторите предпросмотр
+  /inventory-records:
+    get:
+      operationId: listInventoryRecords
+      tags: [inventory]
+      summary: List inventory records (admin only)
+      parameters:
+        - name: kind
+          in: query
+          schema:
+            $ref: "#/components/schemas/InventoryRecordKind"
+        - name: siteId
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Inventory records
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/InventoryRecord"
+        "403":
+          description: Administrator required
+    post:
+      operationId: createInventoryRecord
+      tags: [inventory]
+      summary: Create an inventory record (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InventoryRecordInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InventoryRecord"
+        "400":
+          description: Invalid record or archived/missing site
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Duplicate identifier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Administrator required
+  /inventory-records/bulk:
+    post:
+      operationId: bulkCreateInventoryRecords
+      tags: [inventory]
+      summary: Atomically create inventory records without overwriting (admin only)
+      description: Equipment identifiers are globally unique; SKU is unique per kind. Identifiers are trimmed and compared case-insensitively. Any invalid or duplicate row rejects the entire batch.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InventoryRecordImport"
+      responses:
+        "201":
+          description: All rows created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InventoryRecordImportResult"
+        "400":
+          description: Invalid rows; nothing committed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InventoryRecordImportError"
+        "409":
+          description: Duplicate rows; nothing committed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InventoryRecordImportError"
+        "403":
+          description: Administrator required
+  /inventory-records/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      operationId: updateInventoryRecord
+      tags: [inventory]
+      summary: Update inventory record; kind is immutable (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InventoryRecordUpdate"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InventoryRecord"
+        "400":
+          description: Invalid record or site
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Record not found
+        "409":
+          description: Duplicate identifier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Administrator required
+    delete:
+      operationId: deleteInventoryRecord
+      tags: [inventory]
+      summary: Delete inventory record (admin only)
+      responses:
+        "204":
+          description: Deleted
+        "400":
+          description: Invalid identifier
+        "404":
+          description: Record not found
+        "403":
+          description: Administrator required
   /healthz:
     get:
       operationId: healthCheck
@@ -167,7 +326,7 @@ paths:
     post:
       operationId: createProductsBulk
       tags: [products]
-      summary: Create multiple products at once (импорт из Excel), upsert by sku
+      summary: Atomic product import, match by SKU or unambiguous name when SKU is blank
       requestBody:
         required: true
         content:
@@ -180,9 +339,11 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Product"
+                $ref: "#/components/schemas/ProductImportResult"
+        "400":
+          description: Invalid or duplicate rows; nothing saved
+        "409":
+          description: Ambiguous existing products; nothing saved
 
   /products/{id}:
     get:
@@ -597,19 +758,25 @@ paths:
           required: false
           description: Filter by month, format YYYY-MM
           schema:
-            type: string
+            $ref: "#/components/schemas/CalendarMonth"
         - name: dateFrom
           in: query
           required: false
-          description: Filter deliveries with plannedDate >= dateFrom (format YYYY-MM-DD). Takes precedence over month when provided.
+          description: Filter deliveries with plannedDate >= dateFrom (valid calendar date YYYY-MM-DD). Takes precedence over month when provided.
           schema:
             type: string
+            minLength: 10
+            maxLength: 10
+            pattern: '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$'
         - name: dateTo
           in: query
           required: false
-          description: Filter deliveries with plannedDate <= dateTo (format YYYY-MM-DD). Takes precedence over month when provided.
+          description: Filter deliveries with plannedDate <= dateTo (valid calendar date YYYY-MM-DD). Takes precedence over month when provided.
           schema:
             type: string
+            minLength: 10
+            maxLength: 10
+            pattern: '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$'
         - name: siteId
           in: query
           required: false
@@ -641,6 +808,12 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/Delivery"
+        "400":
+          description: Invalid month; expected YYYY-MM
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
     post:
       operationId: createDelivery
       tags: [deliveries]
@@ -659,11 +832,35 @@ paths:
               schema:
                 $ref: "#/components/schemas/Delivery"
 
+  /deliveries/schedule-import-status:
+    get:
+      operationId: getDeliveryScheduleImportStatus
+      tags: [deliveries]
+      summary: Shared first-import permission for a schedule month
+      parameters:
+        - name: month
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-(0[1-9]|1[0-2])$'
+      responses:
+        "200":
+          description: Monthly import status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeliveryScheduleImportStatus"
+        "400":
+          description: Invalid month
+        "403":
+          description: Access denied
   /deliveries/bulk:
     post:
       operationId: createDeliveriesBulk
       tags: [deliveries]
       summary: Create multiple planned deliveries at once (генерация графика на месяц)
+      description: Администратор может загружать повторно. Логист с доступом к доставкам может выполнить одну успешную загрузку одного месяца, общую для всех логистов. Дополнительные заказы сохраняются.
       requestBody:
         required: true
         content:
@@ -679,6 +876,28 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/Delivery"
+
+        "400":
+          description: Invalid import data
+        "403":
+          description: Delivery editing access required
+        "409":
+          description: Schedule month already imported or delivery slot conflict
+
+  /deliveries/acts/repair-filenames:
+    post:
+      operationId: repairDeliveryActFilenames
+      tags: [deliveries]
+      summary: Add missing extensions to delivery act display names
+      responses:
+        "200":
+          description: Display names repaired; file objects and delivery data are unchanged
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeliveryActFilenameRepairResult"
+        "403":
+          description: Administrator access required
 
   /deliveries/acts/download:
     get:
@@ -755,6 +974,31 @@ paths:
               schema:
                 $ref: "#/components/schemas/UpdateDeliveriesActualBulkResult"
 
+  /deliveries/bulk/update:
+    post:
+      operationId: updateDeliveriesBulk
+      tags: [deliveries]
+      summary: Atomically update the driver or planned date for an explicit delivery snapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateDeliveriesBulkInput"
+      responses:
+        "200":
+          description: Deliveries updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpdateDeliveriesBulkResult"
+        "400":
+          description: Invalid input
+        "403":
+          description: Insufficient delivery editing permission or site scope
+        "409":
+          description: The snapshot is stale or at least one delivery cannot be changed
+
   /deliveries/{id}/additional-order:
     post:
       operationId: createAdditionalDeliveryOrder
@@ -792,6 +1036,38 @@ paths:
           description: Source delivery not found
         "409":
           description: Source delivery is unavailable or requestId conflicts
+
+  /deliveries/{id}/additional-order-review:
+    patch:
+      operationId: reviewAdditionalOrder
+      tags: [deliveries]
+      summary: Confirm or reject an additional order awaiting logistician review
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdditionalOrderReviewInput"
+      responses:
+        "200":
+          description: Review decision saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Delivery"
+        "403":
+          description: Insufficient delivery editing permission
+        "404":
+          description: Additional order delivery not found
+        "409":
+          description: Additional order is not waiting for review
   /deliveries/{id}:
     patch:
       operationId: updateDelivery
@@ -987,6 +1263,29 @@ paths:
                 $ref: "#/components/schemas/DeliveryPhoto"
 
   /delivery-photos/{id}:
+    patch:
+      operationId: updateDeliveryPhotoCaption
+      tags: [deliveries]
+      summary: Изменить подпись отдельного акта доставки
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateDeliveryPhotoCaptionInput"
+      responses:
+        "200":
+          description: Updated photo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeliveryPhoto"
     delete:
       operationId: deleteDeliveryPhoto
       tags: [deliveries]
@@ -1330,6 +1629,20 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/NamedLookup" }
+
+  /lookups/order-sites:
+    get:
+      tags: [orders]
+      operationId: listOrderSiteLookup
+      summary: List client-linked sites needed to prepare an order
+      responses:
+        "200":
+          description: Order site lookup rows
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/OrderSiteLookup" }
 
   /lookups/order-products:
     get:
@@ -1854,6 +2167,257 @@ paths:
                 items:
                   $ref: "#/components/schemas/MySiteSummary"
 
+  /bot-keys:
+    get:
+      operationId: listBotApiKeys
+      tags: [users]
+      summary: List service keys for external bots (admin only)
+      responses:
+        "200":
+          description: Keys
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BotApiKey"
+    post:
+      operationId: createBotApiKey
+      tags: [users]
+      summary: Issue a service key for an external bot (admin only); the secret is returned once
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateBotApiKeyInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedBotApiKey"
+        "400":
+          description: Invalid input or acting user cannot edit deliveries
+
+  /bot/v1/sites:
+    get:
+      operationId: listBotSites
+      tags: [sites]
+      summary: Read sites for the MAX delivery bot
+      security:
+        - botKey: []
+      parameters:
+        - name: search
+          in: query
+          schema: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: Matching sites
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/BotSite" }
+        "403":
+          description: Bot key lacks sites:read
+
+  /bot/v1/products:
+    get:
+      operationId: listBotProducts
+      tags: [products]
+      summary: Read products for the MAX delivery bot
+      security:
+        - botKey: []
+      parameters:
+        - name: search
+          in: query
+          schema: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: Matching products
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/BotProduct" }
+        "403":
+          description: Bot key lacks products:read
+
+  /bot/v1/site-deliveries:
+    get:
+      operationId: listBotSiteDeliveries
+      tags: [deliveries]
+      summary: Read a site's deliveries for a schedule month
+      security:
+        - botKey: []
+      parameters:
+        - name: siteId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: month
+          in: query
+          required: true
+          schema: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }
+      responses:
+        "200":
+          description: Site and deliveries for that month
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BotSiteDeliveries" }
+        "403":
+          description: Bot key lacks deliveries:read
+        "404":
+          description: Site not found
+
+  /bot/v1/orders/search:
+    get:
+      operationId: searchBotOrders
+      tags: [orders]
+      summary: Find orders for a site
+      security:
+        - botKey: []
+      parameters:
+        - name: siteId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: storeCode
+          in: query
+          schema: { type: string }
+        - name: month
+          in: query
+          schema: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }
+      responses:
+        "200":
+          description: Orders and their source messages
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/BotOrder" }
+        "403":
+          description: Bot key lacks orders:read
+        "404":
+          description: Site not found
+
+  /bot/v1/deliveries:
+    get:
+      operationId: getBotFleetDeliveries
+      tags: [deliveries]
+      summary: Read the daily plan and completion by driver
+      security:
+        - botKey: []
+      parameters:
+        - name: date
+          in: query
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: Fleet summary for all drivers
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BotFleetSummary" }
+
+  /bot/v1/deliveries/changes:
+    get:
+      operationId: listBotDeliveryChanges
+      tags: [deliveries]
+      summary: Read delivery changes since a timestamp
+      security:
+        - botKey: []
+      parameters:
+        - name: since
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 200 }
+      responses:
+        "200":
+          description: Changed deliveries
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BotDeliveryChanges" }
+
+  /bot/v1/additional-orders:
+    post:
+      operationId: createBotAdditionalOrder
+      tags: [orders]
+      summary: Create an additional order for a site's nearest delivery
+      security:
+        - botKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BotAdditionalOrderInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BotAdditionalOrderResult" }
+        "200":
+          description: Already created for this MAX message
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BotAdditionalOrderResult" }
+        "403":
+          description: Bot key lacks additional_orders:create
+        "409":
+          description: MAX message ID conflict
+
+  /bot/v1/deliveries/{id}/comment:
+    post:
+      operationId: addBotDeliveryComment
+      tags: [deliveries]
+      summary: Append a logistician comment to a delivery
+      security:
+        - botKey: []
+      parameters:
+        - $ref: "#/components/parameters/BotDeliveryId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BotDeliveryCommentInput" }
+      responses:
+        "200":
+          description: Comment added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BotDeliveryCommentResult" }
+        "403":
+          description: Bot key lacks deliveries:comment
+        "404":
+          description: Delivery not found
+
+  /bot-keys/{id}/revoke:
+    post:
+      operationId: revokeBotApiKey
+      tags: [users]
+      summary: Revoke a bot service key (admin only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Revoked key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BotApiKey"
+        "404":
+          description: Key not found
+
   /trade-names:
     get:
       operationId: listTradeNames
@@ -2030,6 +2594,401 @@ paths:
               schema:
                 $ref: "#/components/schemas/DeleteClientConflict"
 
+  /order-summaries/preview:
+    post:
+      operationId: previewOrderSummary
+      tags: [Orders]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OrderSummaryPeriodInput"
+      responses:
+        "200":
+          description: Eligible orders and all blockers in the inclusive period
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderSummaryPreview"
+        "400":
+          description: Invalid period
+        "409":
+          description: No orders in period
+  /order-summaries:
+    get:
+      operationId: listOrderSummaries
+      tags: [Orders]
+      parameters:
+        - in: query
+          name: clientId
+          schema: {type: string, format: uuid}
+        - in: query
+          name: status
+          schema: {type: string, enum: [awaiting_payment, paid]}
+      responses:
+        "200":
+          description: Immutable billing summaries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OrderSummary"
+    post:
+      operationId: createOrderSummary
+      tags: [Orders]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrderSummaryInput"
+      responses:
+        "201":
+          description: Created or idempotently replayed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderSummary"
+        "400":
+          description: Invalid period or reused requestId with different input
+        "409":
+          description: Entire period is blocked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderSummaryConflict"
+  /order-summaries/{id}:
+    get:
+      operationId: getOrderSummary
+      tags: [Orders]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Immutable summary with source orders
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderSummary"
+        "404":
+          description: Not found
+  /order-summaries/{id}/pay:
+    post:
+      operationId: payOrderSummary
+      tags: [Orders]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Paid summary (idempotent)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderSummary"
+        "404":
+          description: Not found
+  /invoice-payers:
+    get:
+      operationId: listInvoicePayers
+      tags: [invoices]
+      summary: List invoice payers
+      responses:
+        "200":
+          description: Invoice payer directory
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/InvoicePayer"
+  /invoice-payers/{id}:
+    patch:
+      operationId: updateInvoicePayer
+      tags: [invoices]
+      summary: Update payer legal name or tax ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvoicePayerUpdateInput"
+      responses:
+        "200":
+          description: Updated payer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvoicePayer"
+        "404":
+          description: Payer not found
+  /invoices/settings:
+    get:
+      operationId: getInvoiceSettings
+      tags: [invoices]
+      summary: Get invoice accounting settings
+      responses:
+        "200":
+          description: Accounting date, VAT and delivery fee defaults
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvoiceSettings"
+    patch:
+      operationId: updateInvoiceSettings
+      tags: [invoices]
+      summary: Update invoice accounting settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvoiceSettingsUpdateInput"
+      responses:
+        "200":
+          description: Updated accounting settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvoiceSettings"
+  /invoices/assignments:
+    get:
+      operationId: listInvoicePayerAssignments
+      tags: [invoices]
+      summary: List client defaults and object payer assignments
+      parameters:
+        - name: clientId
+          in: query
+          schema: {type: string, format: uuid}
+        - name: branch
+          in: query
+          schema: {type: string}
+        - name: search
+          in: query
+          schema: {type: string}
+      responses:
+        "200":
+          description: Clients and filtered sites with effective and direct payer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvoicePayerAssignments"
+    patch:
+      operationId: updateInvoicePayerAssignments
+      tags: [invoices]
+      summary: Set client default or object-specific payer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvoicePayerAssignmentsUpdateInput"
+      responses:
+        "200":
+          description: Updated assignments
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvoicePayerAssignmentsUpdateResponse"
+  /invoices/preview:
+    get:
+      operationId: previewInvoices
+      tags: [invoices]
+      summary: Preview delivered and unbilled deliveries
+      parameters:
+        - name: dateFrom
+          in: query
+          required: true
+          schema: {type: string, format: date}
+        - name: dateTo
+          in: query
+          required: true
+          schema: {type: string, format: date}
+        - name: payerId
+          in: query
+          schema: {type: string, format: uuid}
+        - name: branch
+          in: query
+          schema: {type: string}
+        - name: deliveryTypes
+          in: query
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: {type: string}
+        - name: actMode
+          in: query
+          schema:
+            type: string
+            enum: [with_act, approved, all]
+            default: with_act
+      responses:
+        "200":
+          description: Preview rows and explicit billing blockers
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvoicePreview"
+  /invoices/legacy-orders:
+    get:
+      operationId: listInvoiceLegacyOrders
+      tags: [invoices]
+      summary: List orders with malformed or missing month
+      responses:
+        "200":
+          description: Orders requiring separate review
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/InvoiceLegacyOrder"
+  /invoices:
+    get:
+      operationId: listInvoices
+      tags: [invoices]
+      summary: List invoice requests
+      parameters:
+        - name: status
+          in: query
+          schema: {type: string, enum: [draft, sent, cancelled]}
+        - name: payerId
+          in: query
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Invoice requests
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/InvoiceRequest"
+    post:
+      operationId: createInvoice
+      tags: [invoices]
+      summary: Create a frozen draft from selected delivered rows
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvoiceRequestInput"
+      responses:
+        "201":
+          description: Created draft
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvoiceRequest"
+        "400":
+          description: Invalid input or blocked deliveries
+        "409":
+          description: A selected delivery is already in another active request
+  /invoices/{id}:
+    get:
+      operationId: getInvoice
+      tags: [invoices]
+      summary: Get frozen invoice request details
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Invoice request detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvoiceRequest"
+        "404":
+          description: Not found
+    patch:
+      operationId: updateInvoice
+      tags: [invoices]
+      summary: Edit draft lines or correct a submitted request
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvoiceRequestUpdateInput"
+      responses:
+        "200":
+          description: Updated request with recorded discrepancies
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvoiceRequest"
+        "403":
+          description: Submitted request can only be corrected by an administrator
+        "409":
+          description: Request is cancelled
+  /invoices/{id}/submit:
+    post:
+      operationId: submitInvoice
+      tags: [invoices]
+      summary: Send request to accounting
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Submitted request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvoiceRequest"
+        "409":
+          description: Request is not a draft
+  /invoices/{id}/cancel:
+    post:
+      operationId: cancelInvoice
+      tags: [invoices]
+      summary: Cancel request and return its deliveries to unbilled state
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvoiceCancelInput"
+      responses:
+        "200":
+          description: Cancelled request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvoiceRequest"
+        "409":
+          description: Request is already cancelled
   /orders:
     get:
       operationId: listOrders
@@ -2046,6 +3005,13 @@ paths:
           required: false
           schema:
             type: boolean
+        - name: plannedMonth
+          in: query
+          required: false
+          description: Effective planned month (YYYY-MM), or "without" for orders without a month. Omit for all.
+          schema:
+            type: string
+            pattern: '^(?:[0-9]{4}-(?:0[1-9]|1[0-2])|without)$'
       responses:
         "200":
           description: List of orders
@@ -2117,7 +3083,12 @@ paths:
     delete:
       operationId: deleteOrder
       tags: [orders]
-      summary: Delete an order (only if nothing has been shipped)
+      summary: Delete an order when it has no shipments or payments
+      description: |
+        Bot-created additional orders with a linked delivery can be deleted
+        only before completion and before any act is uploaded. Their delivery
+        is archived and detached from the order so its planning history remains.
+        Other delivery-linked orders cannot be deleted.
       parameters:
         - name: id
           in: path
@@ -2127,6 +3098,10 @@ paths:
       responses:
         "204":
           description: Deleted
+        "409":
+          description: |
+            The order has shipments or payments, is billed, has been completed
+            or has an act, or is linked to a delivery that cannot be removed.
 
   /orders/{id}/payments:
     get:
@@ -2200,7 +3175,7 @@ paths:
     post:
       operationId: createShipment
       tags: [shipments]
-      summary: Create a shipment against a paid order; validates against remaining order quantities and creates "out" stock movements
+      summary: Create a shipment against an unbilled unpaid order; validates remaining quantities and creates "out" stock movements
       requestBody:
         required: true
         content:
@@ -2215,7 +3190,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/Shipment"
         "400":
-          description: Validation error (order not paid or quantity exceeds remaining order amount)
+          description: Validation error (quantity exceeds remaining order amount)
+        "409":
+          description: Source order is already billed or paid and is immutable
 
   /shipments/{id}:
     get:
@@ -2325,7 +3302,7 @@ paths:
           required: false
           description: Format YYYY-MM, defaults to current month
           schema:
-            type: string
+            $ref: "#/components/schemas/CalendarMonth"
       responses:
         "200":
           description: Delivery dashboard summary
@@ -2333,6 +3310,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DeliveryDashboardSummary"
+        "400":
+          description: Invalid month; expected YYYY-MM
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /dashboard/summary:
     get:
@@ -2348,7 +3331,186 @@ paths:
                 $ref: "#/components/schemas/DashboardSummary"
 
 components:
+  securitySchemes:
+    botKey:
+      type: http
+      scheme: bearer
+      description: Ограниченный ключ lexi_bot_… для API бота MAX
+  parameters:
+    BotDeliveryId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
   schemas:
+    ScheduleReviewInput:
+      type: object
+      required: [month, rows]
+      properties:
+        month:
+          type: string
+          pattern: '^\d{4}-(0[1-9]|1[0-2])$'
+        rows:
+          type: array
+          minItems: 1
+          maxItems: 10000
+          items:
+            $ref: "#/components/schemas/ScheduleFileRow"
+        fingerprint:
+          type: string
+        selectedRows:
+          type: array
+          items:
+            type: integer
+    ScheduleFileRow:
+      type: object
+      required: [row, siteName, driverName, plannedDate]
+      properties:
+        row:
+          type: integer
+          minimum: 2
+        siteName:
+          type: string
+          maxLength: 500
+        driverName:
+          type: string
+          maxLength: 500
+        plannedDate:
+          type: [string, "null"]
+          description: ISO-дата, null для пустой ячейки; некорректная строка будет отмечена в отчёте
+    ScheduleReviewResult:
+      type: object
+      required: [fingerprint, rows, updated, created]
+      properties:
+        fingerprint:
+          type: string
+        updated:
+          type: integer
+        created:
+          type: integer
+        rows:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScheduleReviewRow"
+    ScheduleReviewRow:
+      type: object
+      required: [row, siteName, status, reason, oldDate, newDate, oldDriver, newDriver]
+      properties:
+        row:
+          type: integer
+        siteName:
+          type: string
+        status:
+          type: string
+          enum: [update, create, unchanged, protected, conflict]
+        reason:
+          type: string
+        oldDate:
+          type: [string, "null"]
+        newDate:
+          type: [string, "null"]
+        oldDriver:
+          type: string
+        newDriver:
+          type: string
+    InventoryRecordKind:
+      type: string
+      enum: [equipment, consumables, spare_parts]
+    InventoryRecordInput:
+      type: object
+      additionalProperties: false
+      required: [kind, name, quantity, unit, condition, status]
+      description: Equipment requires inventoryNumber and quantity exactly 1. Consumables and spare parts require sku. Archived sites cannot be assigned.
+      properties:
+        kind:
+          $ref: "#/components/schemas/InventoryRecordKind"
+        name: { type: string, minLength: 1, maxLength: 300 }
+        type: { type: [string, "null"], maxLength: 300 }
+        model: { type: [string, "null"], maxLength: 300 }
+        inventoryNumber: { type: [string, "null"], minLength: 1, maxLength: 100 }
+        sku: { type: [string, "null"], minLength: 1, maxLength: 100 }
+        quantity: { type: number, minimum: 0, maximum: 1000000000 }
+        unit: { type: string, minLength: 1, maxLength: 50 }
+        condition: { type: string, minLength: 1, maxLength: 100 }
+        status: { type: string, minLength: 1, maxLength: 100 }
+        siteId: { type: [string, "null"], format: uuid }
+        notes: { type: [string, "null"], maxLength: 10000 }
+    InventoryRecordUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 300 }
+        type: { type: [string, "null"], maxLength: 300 }
+        model: { type: [string, "null"], maxLength: 300 }
+        inventoryNumber: { type: [string, "null"], minLength: 1, maxLength: 100 }
+        sku: { type: [string, "null"], minLength: 1, maxLength: 100 }
+        quantity: { type: number, minimum: 0, maximum: 1000000000 }
+        unit: { type: string, minLength: 1, maxLength: 50 }
+        condition: { type: string, minLength: 1, maxLength: 100 }
+        status: { type: string, minLength: 1, maxLength: 100 }
+        siteId: { type: [string, "null"], format: uuid }
+        notes: { type: [string, "null"], maxLength: 10000 }
+    InventoryRecord:
+      type: object
+      required: [id, kind, name, type, model, inventoryNumber, sku, quantity, unit, condition, status, siteId, notes]
+      properties:
+        id: { type: string, format: uuid }
+        kind:
+          $ref: "#/components/schemas/InventoryRecordKind"
+        name: { type: string }
+        type: { type: [string, "null"] }
+        model: { type: [string, "null"] }
+        inventoryNumber: { type: [string, "null"] }
+        sku: { type: [string, "null"] }
+        quantity: { type: number }
+        unit: { type: string }
+        condition: { type: string }
+        status: { type: string }
+        siteId: { type: [string, "null"], format: uuid }
+        notes: { type: [string, "null"] }
+    InventoryRecordImport:
+      type: object
+      additionalProperties: false
+      required: [rows]
+      properties:
+        rows:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            $ref: "#/components/schemas/InventoryRecordInput"
+    InventoryRecordImportResult:
+      type: object
+      required: [records, created]
+      properties:
+        records:
+          type: array
+          items:
+            $ref: "#/components/schemas/InventoryRecord"
+        created: { type: integer }
+    InventoryRecordRowError:
+      type: object
+      required: [row, field, error]
+      properties:
+        row: { type: integer, minimum: 1, description: One-based row index }
+        field: { type: string }
+        error: { type: string }
+    InventoryRecordImportError:
+      type: object
+      required: [error, errors]
+      properties:
+        error: { type: string }
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/InventoryRecordRowError"
+    CalendarMonth:
+      type: string
+      minLength: 7
+      maxLength: 7
+      pattern: '^[1-9]\d{3}-(0[1-9]|1[0-2])$'
+      description: Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12
     UserImpersonationTicket:
       type: object
       required: [token]
@@ -2632,9 +3794,23 @@ components:
       properties:
         items:
           type: array
+          minItems: 1
           items:
             $ref: "#/components/schemas/CreateProductInput"
       required: [items]
+
+    ProductImportResult:
+      type: object
+      required: [products, created, updated]
+      properties:
+        products:
+          type: array
+          items:
+            $ref: "#/components/schemas/Product"
+        created:
+          type: integer
+        updated:
+          type: integer
 
     UpdateProductInput:
       type: object
@@ -2690,6 +3866,9 @@ components:
         managerContact:
           type: string
           description: Контакт менеджера
+        storeCode:
+          type: [string, "null"]
+          description: Код магазина (уникальный, используется внешними интеграциями)
         director:
           type: string
           description: Закреплённый руководитель
@@ -2706,6 +3885,8 @@ components:
         deliveryType:
           type: string
           description: Тип поставки (из справочника delivery_types; может быть пустым)
+        serviceMode:
+          $ref: "#/components/schemas/SiteServiceMode"
         features:
           type: string
           description: Особенности работы объекта или подъезда большой машины
@@ -2795,6 +3976,11 @@ components:
           required: [count, preview]
       required: [error, code]
 
+    SiteServiceMode:
+      type: string
+      enum: [monthly, additional_only]
+      description: Формат обслуживания объекта, независимый от типа отдельной доставки
+
     SiteWriteInputBase:
       type: object
       properties:
@@ -2811,6 +3997,10 @@ components:
           type: string
         managerContact:
           type: string
+        storeCode:
+          type: [string, "null"]
+          maxLength: 64
+          description: Код магазина; пустая строка или null очищает значение
         director:
           type: string
         project:
@@ -2820,6 +4010,8 @@ components:
           format: uuid
         deliveryType:
           type: string
+        serviceMode:
+          $ref: "#/components/schemas/SiteServiceMode"
         features:
           type: string
       required:
@@ -2873,6 +4065,10 @@ components:
           type: string
         managerContact:
           type: string
+        storeCode:
+          type: [string, "null"]
+          maxLength: 64
+          description: Код магазина; пустая строка или null очищает значение
         director:
           type: string
         project:
@@ -2882,6 +4078,8 @@ components:
           format: uuid
         deliveryType:
           type: string
+        serviceMode:
+          $ref: "#/components/schemas/SiteServiceMode"
         features:
           type: string
       minProperties: 1
@@ -2926,6 +4124,8 @@ components:
           format: uuid
         deliveryType:
           type: string
+        serviceMode:
+          $ref: "#/components/schemas/SiteServiceMode"
 
     SiteClosurePayload:
       type: object
@@ -3077,6 +4277,9 @@ components:
           type: string
         siteAddress:
           type: string
+        tradeNetworkName:
+          type: [string, "null"]
+          description: Торговая сеть из торгового названия объекта, не клиент-юрлицо
         clientId:
           type: [string, "null"]
           format: uuid
@@ -3112,8 +4315,9 @@ components:
           type: [string, "null"]
           description: Тип поставки для этой доставки; null означает использовать значение объекта
         scheduleMonth:
-          type: [string, "null"]
-          pattern: '^\d{4}-(0[1-9]|1[0-2])$'
+          anyOf:
+            - $ref: "#/components/schemas/CalendarMonth"
+            - type: "null"
           description: Месяц владения строкой графика; null возможен только у legacy rows
         actualDate:
           type: string
@@ -3154,6 +4358,16 @@ components:
           type: string
           format: date-time
           nullable: true
+        additionalOrderStatus:
+          type: [string, "null"]
+          enum: [pending_confirmation, confirmed, rejected, null]
+          description: Review state for a bot-created additional order; null means no review is required
+        confirmReason:
+          type: [string, "null"]
+          description: Why the additional order requires logistician confirmation
+        rejectReason:
+          type: [string, "null"]
+          description: Logistician comment explaining why the additional order was rejected
         photosCount:
           type: integer
           description: Количество приложенных фото-актов
@@ -3192,6 +4406,8 @@ components:
         - rescheduledFromDate
         - rescheduledBy
         - rescheduledAt
+        - additionalOrderStatus
+        - confirmReason
         - photosCount
         - createdAt
         - archivedAt
@@ -3219,8 +4435,9 @@ components:
           type: [string, "null"]
           description: Тип поставки для этой доставки; null означает использовать значение объекта
         scheduleMonth:
-          type: [string, "null"]
-          pattern: '^\d{4}-(0[1-9]|1[0-2])$'
+          anyOf:
+            - $ref: "#/components/schemas/CalendarMonth"
+            - type: "null"
       required: [siteId]
 
     AdditionalDeliveryOrderItem:
@@ -3244,19 +4461,63 @@ components:
         deliveryType:
           type: string
           minLength: 1
-          description: Delivery type selected from the catalog and different from the source delivery
+          description: Delivery type selected independently from the catalog
         note:
           type: string
           nullable: true
         items:
           type: array
-          minItems: 1
+          minItems: 0
+          description: Empty only for standard service types закрытие, открывашка, отмывка
           items:
             $ref: "#/components/schemas/OrderItemInput"
         requestId:
           type: string
           format: uuid
+        sourceChat:
+          type: string
+          nullable: true
+          maxLength: 255
+        sourceAuthor:
+          type: string
+          nullable: true
+          maxLength: 255
+        sourceMessageAt:
+          type: [string, "null"]
+          format: date-time
+        sourceMessageId:
+          type: string
+          nullable: true
+          maxLength: 255
+        sourceText:
+          type: string
+          nullable: true
+          maxLength: 4000
+        needsConfirmation:
+          type: boolean
+          description: Whether the MAX bot flags this order for logistician review
+        confirmReason:
+          type: [string, "null"]
+          maxLength: 1000
+          description: Explanation shown to the logistician when review is required
       required: [deliveryType, items, requestId]
+
+    AdditionalOrderReviewInput:
+      type: object
+      additionalProperties: false
+      properties:
+        decision:
+          type: string
+          enum: [confirm, reject]
+        targetDeliveryId:
+          type: string
+          format: uuid
+          description: Required when confirming; the selected active primary delivery for the same site
+        rejectReason:
+          type: string
+          maxLength: 1000
+          description: Required when decision is reject; ignored values are rejected for confirm
+      required: [decision]
 
     AdditionalDeliveryOrderResult:
       type: object
@@ -3269,6 +4530,16 @@ components:
           format: uuid
       required: [orderId, deliveryId]
 
+    DeliveryScheduleImportStatus:
+      type: object
+      required: [month, imported, canImport]
+      properties:
+        month:
+          type: string
+        imported:
+          type: boolean
+        canImport:
+          type: boolean
     CreateDeliveriesBulkInput:
       type: object
       properties:
@@ -3282,8 +4553,7 @@ components:
       type: object
       properties:
         month:
-          type: string
-          pattern: '^\d{4}-(0[1-9]|1[0-2])$'
+          $ref: "#/components/schemas/CalendarMonth"
         items:
           type: array
           items:
@@ -3311,6 +4581,49 @@ components:
 
     UpdateDeliveriesActualBulkResult:
       type: object
+      properties:
+        updated:
+          type: integer
+          minimum: 0
+      required: [updated]
+
+    UpdateDeliveriesBulkSnapshot:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        expectedDriverUserId:
+          type: [string, "null"]
+          format: uuid
+        expectedPlannedDate:
+          type: [string, "null"]
+          format: date
+      required: [id, expectedDriverUserId, expectedPlannedDate]
+
+    UpdateDeliveriesBulkInput:
+      type: object
+      additionalProperties: false
+      properties:
+        deliveries:
+          type: array
+          minItems: 1
+          maxItems: 5000
+          description: Explicit snapshot of every client-filtered delivery across all pages, not only the current page
+          items:
+            $ref: "#/components/schemas/UpdateDeliveriesBulkSnapshot"
+        driverUserId:
+          type: [string, "null"]
+          format: uuid
+        plannedDate:
+          type: string
+          format: date
+      required: [deliveries]
+
+    UpdateDeliveriesBulkResult:
+      type: object
+      additionalProperties: false
       properties:
         updated:
           type: integer
@@ -3366,7 +4679,7 @@ components:
       type: object
       properties:
         month:
-          type: string
+          $ref: "#/components/schemas/CalendarMonth"
         totalScheduled:
           type: integer
         undatedCount:
@@ -3528,6 +4841,410 @@ components:
         contact:
           type: string
           nullable: true
+
+    InvoicePayer:
+      type: object
+      required: [id, legalName, inn, deliveryBilledSeparately]
+      properties:
+        id: {type: string, format: uuid}
+        legalName: {type: string}
+        inn: {type: [string, "null"]}
+        deliveryBilledSeparately: {type: boolean}
+    InvoicePayerUpdateInput:
+      type: object
+      minProperties: 1
+      properties:
+        legalName: {type: string, minLength: 1}
+        inn: {type: [string, "null"], pattern: '^[0-9]{0,12}$'}
+        deliveryBilledSeparately: {type: boolean}
+    InvoiceSettings:
+      type: object
+      required: [accountingSince, vatRate, pricesIncludeVat, deliveryPricePerPoint]
+      properties:
+        accountingSince: {type: string, format: date}
+        vatRate: {type: number}
+        pricesIncludeVat: {type: boolean}
+        deliveryPricePerPoint: {type: number, minimum: 0}
+    InvoiceSettingsUpdateInput:
+      type: object
+      minProperties: 1
+      properties:
+        accountingSince: {type: string, format: date}
+        deliveryPricePerPoint: {type: number, minimum: 0}
+    InvoiceClientAssignment:
+      type: object
+      required: [id, name, defaultPayerId, defaultPayerName]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        defaultPayerId: {type: [string, "null"], format: uuid}
+        defaultPayerName: {type: [string, "null"]}
+    InvoiceSiteAssignment:
+      type: object
+      required:
+        [
+          id,
+          name,
+          address,
+          branch,
+          clientId,
+          clientName,
+          payerId,
+          payerName,
+          effectivePayerId,
+          effectivePayerName,
+        ]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        address: {type: string}
+        branch: {type: string}
+        clientId: {type: string, format: uuid}
+        clientName: {type: string}
+        payerId: {type: [string, "null"], format: uuid}
+        payerName: {type: [string, "null"]}
+        effectivePayerId: {type: [string, "null"], format: uuid}
+        effectivePayerName: {type: [string, "null"]}
+    InvoicePayerAssignments:
+      type: object
+      required: [clients, sites]
+      properties:
+        clients:
+          type: array
+          items: {$ref: "#/components/schemas/InvoiceClientAssignment"}
+        sites:
+          type: array
+          items: {$ref: "#/components/schemas/InvoiceSiteAssignment"}
+    InvoicePayerAssignmentInput:
+      type: object
+      required: [scope, targetId]
+      properties:
+        scope: {type: string, enum: [client, site]}
+        targetId: {type: string, format: uuid}
+        payerId: {type: [string, "null"], format: uuid}
+    InvoicePayerAssignmentsUpdateInput:
+      type: object
+      required: [assignments]
+      properties:
+        assignments:
+          type: array
+          minItems: 1
+          items: {$ref: "#/components/schemas/InvoicePayerAssignmentInput"}
+    InvoicePayerAssignmentsUpdateResponse:
+      type: object
+      required: [updated]
+      properties:
+        updated: {type: integer, minimum: 0}
+    InvoicePreviewItem:
+      type: object
+      required:
+        [
+          productId,
+          name,
+          unit,
+          quantity,
+          unitPrice,
+          lineTotal,
+          purchasePrice,
+          belowCost,
+          orderPrices,
+        ]
+      properties:
+        productId: {type: string, format: uuid}
+        name: {type: string}
+        unit: {type: string}
+        quantity: {type: number}
+        unitPrice: {type: number}
+        lineTotal: {type: number}
+        purchasePrice: {type: number}
+        belowCost: {type: boolean}
+        orderPrices:
+          type: array
+          items: {type: number}
+    InvoicePreviewDelivery:
+      type: object
+      required:
+        [
+          id,
+          siteId,
+          siteName,
+          address,
+          clientId,
+          clientName,
+          payerId,
+          payerName,
+          branch,
+          driver,
+          actualDate,
+          deliveryType,
+          actStatus,
+          eligible,
+          blockerReason,
+          additionalOrder,
+          items,
+          goodsAmount,
+          pointKey,
+          goodsInvoice,
+          serviceInvoice,
+        ]
+      properties:
+        id: {type: string, format: uuid}
+        siteId: {type: string, format: uuid}
+        siteName: {type: string}
+        address: {type: string}
+        clientId: {type: string, format: uuid}
+        clientName: {type: string}
+        payerId: {type: [string, "null"], format: uuid}
+        payerName: {type: [string, "null"]}
+        branch: {type: string}
+        driver: {type: string}
+        actualDate: {type: string, format: date}
+        deliveryType: {type: string}
+        actStatus: {type: string, enum: [none, pending, approved]}
+        eligible: {type: boolean}
+        blockerReason: {type: [string, "null"]}
+        additionalOrder: {type: boolean}
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/InvoicePreviewItem"}
+        goodsAmount: {type: number}
+        pointKey: {type: string}
+        goodsInvoice: {type: [string, "null"]}
+        serviceInvoice: {type: [string, "null"]}
+    InvoicePreview:
+      type: object
+      required:
+        [
+          settings,
+          deliveries,
+          payers,
+          branches,
+          deliveryTypes,
+          deliveryPoints,
+          freeServicePoints,
+          additionalOrderCount,
+          additionalOrderAmount,
+        ]
+      properties:
+        settings: {$ref: "#/components/schemas/InvoiceSettings"}
+        deliveries:
+          type: array
+          items: {$ref: "#/components/schemas/InvoicePreviewDelivery"}
+        payers:
+          type: array
+          items: {$ref: "#/components/schemas/InvoicePayer"}
+        branches:
+          type: array
+          items: {type: string}
+        deliveryTypes:
+          type: array
+          items: {type: string}
+        deliveryPoints: {type: integer, minimum: 0}
+        freeServicePoints: {type: integer, minimum: 0}
+        additionalOrderCount: {type: integer, minimum: 0}
+        additionalOrderAmount: {type: number, minimum: 0}
+    InvoiceRequestLine:
+      type: object
+      required:
+        [
+          id,
+          productId,
+          lineType,
+          name,
+          unit,
+          quantity,
+          unitPrice,
+          lineTotal,
+          vatAmount,
+          purchasePrice,
+          belowCost,
+          sourceOrderPrices,
+          originalQuantity,
+          originalUnitPrice,
+          adjustmentReason,
+        ]
+      properties:
+        id: {type: string, format: uuid}
+        productId: {type: [string, "null"], format: uuid}
+        lineType: {type: string, enum: [product, delivery, manual]}
+        name: {type: string}
+        unit: {type: string}
+        quantity: {type: number}
+        unitPrice: {type: number}
+        lineTotal: {type: number}
+        vatAmount: {type: number}
+        purchasePrice: {type: number}
+        belowCost: {type: boolean}
+        sourceOrderPrices:
+          type: array
+          items: {type: number}
+        originalQuantity: {type: [number, "null"]}
+        originalUnitPrice: {type: [number, "null"]}
+        adjustmentReason: {type: [string, "null"]}
+    InvoiceRequestDelivery:
+      type: object
+      required:
+        [
+          deliveryId,
+          siteId,
+          siteName,
+          siteAddress,
+          clientName,
+          branch,
+          driver,
+          actualDate,
+          deliveryType,
+          actStatus,
+          goods,
+          service,
+        ]
+      properties:
+        deliveryId: {type: string, format: uuid}
+        siteId: {type: string, format: uuid}
+        siteName: {type: string}
+        siteAddress: {type: string}
+        clientName: {type: string}
+        branch: {type: string}
+        driver: {type: string}
+        actualDate: {type: string, format: date}
+        deliveryType: {type: string}
+        actStatus: {type: string, enum: [none, pending, approved]}
+        goods: {type: boolean}
+        service: {type: boolean}
+    InvoiceRequest:
+      type: object
+      required:
+        [
+          id,
+          payerId,
+          payerName,
+          payerInn,
+          periodLabel,
+          periodStart,
+          periodEnd,
+          invoiceDate,
+          branch,
+          deliveryTypes,
+          comment,
+          status,
+          deliveryPointCount,
+          subtotal,
+          vatAmount,
+          total,
+          createdAt,
+          sentAt,
+          cancelledAt,
+          cancelReason,
+          lines,
+          deliveries,
+        ]
+      properties:
+        id: {type: string, format: uuid}
+        payerId: {type: string, format: uuid}
+        payerName: {type: string}
+        payerInn: {type: [string, "null"]}
+        periodLabel: {type: string}
+        periodStart: {type: string, format: date}
+        periodEnd: {type: string, format: date}
+        invoiceDate: {type: string, format: date}
+        branch: {type: [string, "null"]}
+        deliveryTypes:
+          type: array
+          items: {type: string}
+        comment: {type: string}
+        status: {type: string, enum: [draft, sent, cancelled]}
+        deliveryPointCount: {type: integer, minimum: 0}
+        subtotal: {type: number}
+        vatAmount: {type: number}
+        total: {type: number}
+        createdAt: {type: string, format: date-time}
+        sentAt: {type: [string, "null"], format: date-time}
+        cancelledAt: {type: [string, "null"], format: date-time}
+        cancelReason: {type: [string, "null"]}
+        lines:
+          type: array
+          items: {$ref: "#/components/schemas/InvoiceRequestLine"}
+        deliveries:
+          type: array
+          items: {$ref: "#/components/schemas/InvoiceRequestDelivery"}
+    InvoiceRequestInput:
+      type: object
+      required:
+        [
+          payerId,
+          deliveryTypes,
+          withDelivery,
+          periodLabel,
+          periodStart,
+          periodEnd,
+          invoiceDate,
+          comment,
+          actMode,
+        ]
+      properties:
+        payerId: {type: string, format: uuid}
+        withDelivery: {type: boolean}
+        deliveryIds:
+          type: array
+          minItems: 1
+          items: {type: string, format: uuid}
+        periodLabel: {type: string, minLength: 1}
+        periodStart: {type: string, format: date}
+        periodEnd: {type: string, format: date}
+        invoiceDate: {type: string, format: date}
+        branch: {type: [string, "null"]}
+        deliveryTypes:
+          type: array
+          items: {type: string}
+        comment: {type: string}
+        actMode: {type: string, enum: [with_act, approved, all]}
+    InvoiceLineUpdateInput:
+      type: object
+      required: [id, quantity, unitPrice, reason]
+      properties:
+        id: {type: string, format: uuid}
+        quantity: {type: number, minimum: 0}
+        unitPrice: {type: number, minimum: 0}
+        reason: {type: string, minLength: 1}
+    InvoiceManualLineInput:
+      type: object
+      required: [name, unit, quantity, unitPrice, reason]
+      properties:
+        name: {type: string, minLength: 1}
+        unit: {type: string}
+        quantity: {type: number, minimum: 0}
+        unitPrice: {type: number, minimum: 0}
+        reason: {type: string, minLength: 1}
+    InvoiceRequestUpdateInput:
+      type: object
+      minProperties: 1
+      properties:
+        periodLabel: {type: string, minLength: 1}
+        invoiceDate: {type: string, format: date}
+        comment: {type: string}
+        lineUpdates:
+          type: array
+          items: {$ref: "#/components/schemas/InvoiceLineUpdateInput"}
+        addLines:
+          type: array
+          items: {$ref: "#/components/schemas/InvoiceManualLineInput"}
+        deleteLineIds:
+          type: array
+          items: {type: string, format: uuid}
+    InvoiceCancelInput:
+      type: object
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1}
+    InvoiceLegacyOrder:
+      type: object
+      required: [id, clientName, createdAt, plannedMonth, problem]
+      properties:
+        id: {type: string, format: uuid}
+        clientName: {type: string}
+        createdAt: {type: string, format: date-time}
+        plannedMonth: {type: [string, "null"]}
+        problem: {type: string}
 
     Section:
       type: string
@@ -3723,6 +5440,318 @@ components:
           type: integer
           minimum: 0
       required: [results, sitesUpdated, deliveriesUpdated, totalUpdated]
+
+    BotSite:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        storeCode: { type: [string, "null"] }
+        name: { type: string }
+        address: { type: string }
+        branch: { type: string }
+        client: { type: string }
+      required: [id, storeCode, name, address, branch, client]
+
+    BotProduct:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        sku: { type: string }
+        name: { type: string }
+        unit: { type: string }
+      required: [id, sku, name, unit]
+
+    BotSiteDeliveries:
+      type: object
+      properties:
+        site:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            storeCode: { type: [string, "null"] }
+            name: { type: string }
+          required: [id, storeCode, name]
+        month: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }
+        deliveries:
+          type: array
+          items: { $ref: "#/components/schemas/BotDelivery" }
+      required: [site, month, deliveries]
+
+    BotDelivery:
+      type: object
+      description: Delivery row returned to the external MAX bot
+      additionalProperties: true
+      properties:
+        additionalOrderStatus:
+          type: [string, "null"]
+          enum: [pending_confirmation, confirmed, rejected, null]
+        confirmReason:
+          type: [string, "null"]
+        rejectReason:
+          type: [string, "null"]
+
+    BotOrderSource:
+      type: object
+      properties:
+        chat: { type: [string, "null"] }
+        author: { type: [string, "null"] }
+        messageAt: { type: [string, "null"], format: date-time }
+        messageId: { type: [string, "null"] }
+        text: { type: [string, "null"] }
+      required: [chat, author, messageAt, messageId, text]
+
+    BotOrder:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        siteId: { type: string, format: uuid }
+        siteName: { type: string }
+        createdAt: { type: string, format: date-time }
+        note: { type: [string, "null"] }
+        source:
+          oneOf:
+            - $ref: "#/components/schemas/BotOrderSource"
+            - type: "null"
+        delivery:
+          oneOf:
+            - type: object
+              properties:
+                id: { type: string, format: uuid }
+                plannedDate: { type: [string, "null"], format: date }
+                actualDate: { type: [string, "null"], format: date }
+                driverUserId: { type: [string, "null"], format: uuid }
+                additionalOrderStatus:
+                  type: [string, "null"]
+                  enum: [pending_confirmation, confirmed, rejected, null]
+                confirmReason: { type: [string, "null"] }
+              required: [id, plannedDate, actualDate, driverUserId]
+            - type: "null"
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              productId: { type: string, format: uuid }
+              productName: { type: [string, "null"] }
+              quantity: { type: number }
+              price: { type: number }
+            required: [productId, productName, quantity, price]
+      required: [id, siteId, siteName, createdAt, note, source, delivery, items]
+
+    BotFleetDriverSummary:
+      type: object
+      properties:
+        driverUserId: { type: [string, "null"], format: uuid }
+        driverName: { type: string }
+        planned: { type: integer }
+        done: { type: integer }
+      required: [driverUserId, driverName, planned, done]
+
+    BotFleetSummary:
+      type: object
+      properties:
+        date: { type: string, format: date }
+        planned: { type: integer }
+        done: { type: integer }
+        byDriver:
+          type: array
+          items: { $ref: "#/components/schemas/BotFleetDriverSummary" }
+        deliveries:
+          type: array
+          items: { $ref: "#/components/schemas/BotDelivery" }
+      required: [date, planned, done, byDriver, deliveries]
+
+    BotDeliveryChange:
+      type: object
+      properties:
+        eventId: { type: string, format: uuid }
+        changedAt: { type: string, format: date-time }
+        action: { type: string }
+        delivery: { $ref: "#/components/schemas/BotDelivery" }
+        linkedDelivery:
+          oneOf:
+            - $ref: "#/components/schemas/BotDelivery"
+            - type: "null"
+      required: [eventId, changedAt, action, delivery, linkedDelivery]
+
+    BotDeliveryChanges:
+      type: object
+      properties:
+        changes:
+          type: array
+          items: { $ref: "#/components/schemas/BotDeliveryChange" }
+        nextSince: { type: string, format: date-time }
+        hasMore: { type: boolean }
+      required: [changes, nextSince, hasMore]
+
+    BotAdditionalOrderInput:
+      type: object
+      additionalProperties: false
+      anyOf:
+        - required: [storeCode]
+        - required: [siteId]
+        - required: [siteName]
+      properties:
+        storeCode: { type: string, minLength: 1 }
+        siteId: { type: string, format: uuid }
+        siteName: { type: string, minLength: 1, maxLength: 200 }
+        plannedDate:
+          type: [string, "null"]
+          format: date
+          description: Omitted selects the nearest future primary delivery; explicit null keeps the additional order undated
+        scheduleMonth: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }
+        deliveryType: { type: string, minLength: 1 }
+        driverPhone: { type: string }
+        chatText: { type: string, maxLength: 4000 }
+        needsConfirmation:
+          type: boolean
+          description: Caller-supplied flag for logistician review; server-side review rules may also set it
+        confirmReason:
+          type: [string, "null"]
+          maxLength: 1000
+          description: Required when needsConfirmation is true
+        sourceChat: { type: string, minLength: 1, maxLength: 255 }
+        sourceAuthor: { type: string, minLength: 1, maxLength: 255 }
+        sourceMessageAt: { type: string, format: date-time }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            properties:
+              productId: { type: string, format: uuid }
+              quantity: { type: number, exclusiveMinimum: 0, maximum: 9999999999.99 }
+            required: [productId, quantity]
+        messageId: { type: string, minLength: 1, maxLength: 255 }
+      required: [chatText, sourceChat, sourceAuthor, sourceMessageAt, items, messageId]
+
+    BotDeliveryCommentInput:
+      type: object
+      additionalProperties: false
+      properties:
+        comment: { type: string, minLength: 1, maxLength: 4000 }
+        messageId: { type: string, minLength: 1, maxLength: 255 }
+      required: [comment]
+
+    BotDeliveryCommentResult:
+      type: object
+      properties:
+        delivery: { $ref: "#/components/schemas/BotDelivery" }
+        alreadyAdded: { type: boolean }
+      required: [delivery, alreadyAdded]
+
+    BotAdditionalOrderResult:
+      type: object
+      properties:
+        delivery: { $ref: "#/components/schemas/BotDelivery" }
+        linkedDelivery:
+          oneOf:
+            - $ref: "#/components/schemas/BotDelivery"
+            - type: "null"
+        deliveryDate: { type: [string, "null"], format: date }
+        routedTo:
+          description: Katya is returned for an undated order or one awaiting logistician confirmation
+          oneOf:
+            - type: object
+              properties:
+                name: { type: string, example: Катя }
+                role: { type: string, enum: [logistician] }
+              required: [name, role]
+            - type: "null"
+        alreadyCreated: { type: boolean }
+      required: [delivery, linkedDelivery, deliveryDate, routedTo, alreadyCreated]
+
+    OrderSource:
+      type: object
+      properties:
+        chat: { type: [string, "null"] }
+        author: { type: [string, "null"] }
+        messageAt: { type: [string, "null"], format: date-time }
+        messageId: { type: [string, "null"] }
+        text: { type: [string, "null"] }
+      required: [chat, author, messageAt, messageId, text]
+
+    BotApiKey:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        keyPrefix:
+          type: string
+          description: Первые символы ключа для узнавания
+        scopes:
+          type: array
+          items:
+            type: string
+            enum:
+              - sites:read
+              - products:read
+              - deliveries:read
+              - orders:read
+              - additional_orders:create
+              - deliveries:comment
+              - deliveries:complete
+              - deliveries:act
+              - deliveries:reassign
+        actingUserId:
+          type: string
+          format: uuid
+        actingUserName:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        lastUsedAt:
+          type: [string, "null"]
+          format: date-time
+        revokedAt:
+          type: [string, "null"]
+          format: date-time
+      required: [id, name, keyPrefix, scopes, actingUserId, actingUserName, createdAt, lastUsedAt, revokedAt]
+
+    CreateBotApiKeyInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        actingUserId:
+          type: string
+          format: uuid
+          description: Сотрудник с правом на график доставок, от имени которого бот создаёт доп.заказы и переводит доставки
+        scopes:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum:
+              - sites:read
+              - products:read
+              - deliveries:read
+              - orders:read
+              - additional_orders:create
+              - deliveries:comment
+              - deliveries:complete
+              - deliveries:act
+              - deliveries:reassign
+          description: Набор разрешений ключа; если не указан, применяются базовые права
+      required: [name, actingUserId]
+
+    CreatedBotApiKey:
+      type: object
+      properties:
+        key:
+          type: string
+          description: Полный ключ; показывается только один раз
+        item:
+          $ref: "#/components/schemas/BotApiKey"
+      required: [key, item]
 
     ErrorResponse:
       type: object
@@ -3984,15 +6013,29 @@ components:
     Order:
       type: object
       properties:
+        status:
+          $ref: "#/components/schemas/OperationalOrderStatus"
+        orderNumber:
+          type: string
+        summaryId:
+          type: [string, "null"]
+        fulfillmentDeliveryId:
+          type: [string, "null"]
         id:
           type: string
         clientId:
           type: string
         clientName:
           type: string
+        siteId:
+          type: [string, "null"]
+        siteName:
+          type: [string, "null"]
+        siteAddress:
+          type: [string, "null"]
         isPaid:
           type: boolean
-          description: Вычисляется автоматически — true, если сумма платежей >= totalAmount
+          description: Статус сводного счёта имеет приоритет; без счёта сохраняется историческая оплата или сумма платежей >= totalAmount
         paidAmount:
           type: number
           description: Сумма всех платежей по заказу
@@ -4002,6 +6045,36 @@ components:
         note:
           type: string
           nullable: true
+        source:
+          oneOf:
+            - $ref: "#/components/schemas/OrderSource"
+            - type: "null"
+        plannedMonth:
+          type: [string, "null"]
+          pattern: '^[0-9]{4}-(?:0[1-9]|1[0-2])$'
+          description: Effective month; sourced from original delivery plannedDate or undated scheduleMonth when linked.
+        monthFromDelivery:
+          type: boolean
+          description: True when month is derived from the linked delivery and cannot be edited independently.
+        deliveryFromAdditionalOrder:
+          type: boolean
+          description: True only for an actual reverse deliveries.orderId link; ordinary explicit fulfillment links remain editable before billing.
+        additionalDeliveryParentId:
+          type: [string, "null"]
+          format: uuid
+          description: Selected primary delivery for a bot-created additional order, if assigned
+        deliveryStatus:
+          type: [string, "null"]
+          enum:
+            - planned
+            - undated
+            - done
+            - closed
+            - pending_confirmation
+            - rejected
+            - archived
+            - null
+          description: Статус связанной доставки (если доставка привязана к заказу)
         items:
           type: array
           items:
@@ -4013,13 +6086,25 @@ components:
           type: string
           format: date-time
       required:
+        - status
+        - orderNumber
+        - summaryId
+        - fulfillmentDeliveryId
         - id
         - clientId
         - clientName
+        - siteId
+        - siteName
+        - siteAddress
         - isPaid
         - paidAmount
         - overpaidAmount
         - note
+        - source
+        - plannedMonth
+        - monthFromDelivery
+        - deliveryFromAdditionalOrder
+        - additionalDeliveryParentId
         - items
         - totalAmount
         - createdAt
@@ -4027,24 +6112,47 @@ components:
     CreateOrderInput:
       type: object
       properties:
+        plannedDeliveryDate:
+          type: string
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+        fulfillmentDeliveryId:
+          type: [string, "null"]
+          format: uuid
         clientId:
           type: string
+        siteId:
+          type: [string, "null"]
         note:
           type: string
           nullable: true
+        plannedMonth:
+          type: string
+          pattern: '^[0-9]{4}-(?:0[1-9]|1[0-2])$'
         items:
           type: array
           items:
             $ref: "#/components/schemas/OrderItemInput"
           minItems: 1
-      required: [clientId, items]
+      required: [clientId, siteId, items, plannedMonth, plannedDeliveryDate]
 
     UpdateOrderInput:
       type: object
       properties:
+        additionalDeliveryParentId:
+          type: string
+          format: uuid
+          description: Reassign a bot-created additional order to an active primary delivery for the same site
+        fulfillmentDeliveryId:
+          type: [string, "null"]
+          format: uuid
+        siteId:
+          type: [string, "null"]
         note:
           type: string
           nullable: true
+        plannedMonth:
+          type: string
+          pattern: '^[0-9]{4}-(?:0[1-9]|1[0-2])$'
         items:
           type: array
           items:
@@ -4052,6 +6160,100 @@ components:
           minItems: 1
           description: Полная замена списка позиций заказа. Нельзя уменьшить количество ниже уже отгруженного по позиции, и нельзя убрать позицию, если по ней уже была отгрузка.
 
+    OperationalOrderStatus:
+      type: string
+      enum: [draft, shipped, delivered, awaiting_payment, paid]
+    OrderSummaryPeriodInput:
+      type: object
+      required: [clientId, periodFrom, periodTo]
+      properties:
+        clientId: {type: string, format: uuid}
+        periodFrom:
+          type: string
+          pattern: '^[0-9]{4}-(?:0[1-9]|1[0-2])$'
+        periodTo:
+          type: string
+          pattern: '^[0-9]{4}-(?:0[1-9]|1[0-2])$'
+    CreateOrderSummaryInput:
+      allOf:
+        - $ref: "#/components/schemas/OrderSummaryPeriodInput"
+        - type: object
+          required: [requestId]
+          properties:
+            requestId: {type: string, format: uuid}
+    OrderSummarySource:
+      type: object
+      required: [id, number]
+      properties:
+        id: {type: string}
+        number: {type: string}
+    OrderSummaryBlocker:
+      type: object
+      required: [id, number, status, reason]
+      properties:
+        id: {type: string}
+        number: {type: string}
+        status:
+          $ref: "#/components/schemas/OperationalOrderStatus"
+        reason: {type: string}
+    OrderSummaryLine:
+      type: object
+      required: [productId, productName, unit, quantity, price, total]
+      properties:
+        productId: {type: string}
+        productName: {type: string}
+        unit: {type: string}
+        quantity: {type: number}
+        price: {type: number}
+        total: {type: number}
+    OrderSummaryPreview:
+      type: object
+      required: [orders, blockers, items, totalAmount]
+      properties:
+        orders:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderSummarySource"
+        blockers:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderSummaryBlocker"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderSummaryLine"
+        totalAmount: {type: number}
+    OrderSummaryConflict:
+      type: object
+      required: [error, blockers]
+      properties:
+        error: {type: string}
+        blockers:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderSummaryBlocker"
+    OrderSummary:
+      type: object
+      required: [id, number, clientId, clientName, periodFrom, periodTo, status, totalAmount, createdAt, paidAt, orders, items]
+      properties:
+        id: {type: string}
+        number: {type: string}
+        clientId: {type: string}
+        clientName: {type: string}
+        periodFrom: {type: string}
+        periodTo: {type: string}
+        status: {type: string, enum: [awaiting_payment, paid]}
+        totalAmount: {type: number}
+        createdAt: {type: string, format: date-time}
+        paidAt: {type: [string, "null"], format: date-time}
+        orders:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderSummarySource"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderSummaryLine"
     OrderPayment:
       type: object
       properties:
@@ -4258,6 +6460,10 @@ components:
           description: Путь объекта в хранилище (использовать как /api/storage{objectPath})
         fileName:
           type: string
+        caption:
+          type: string
+          nullable: true
+          maxLength: 200
         mimeType:
           type: string
         uploadedBy:
@@ -4266,11 +6472,47 @@ components:
           type: string
           format: date-time
       required:
-        [id, deliveryId, objectPath, fileName, mimeType, uploadedBy, createdAt]
+        [id, deliveryId, objectPath, fileName, caption, mimeType, uploadedBy, createdAt]
+
+    DeliveryActFilenameRepairExample:
+      type: object
+      properties:
+        before:
+          type: string
+        after:
+          type: string
+      required: [before, after]
+
+    DeliveryActFilenameRepairResult:
+      type: object
+      properties:
+        repairedCount:
+          type: integer
+        unresolvedCount:
+          type: integer
+        examples:
+          type: array
+          maxItems: 5
+          items:
+            $ref: "#/components/schemas/DeliveryActFilenameRepairExample"
+      required: [repairedCount, unresolvedCount, examples]
+
+    UpdateDeliveryPhotoCaptionInput:
+      type: object
+      properties:
+        caption:
+          type: string
+          nullable: true
+          maxLength: 200
+      required: [caption]
 
     AddDeliveryPhotoInput:
       type: object
       properties:
+        confirmedActualDate:
+          type: string
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          description: Явно подтверждённая фактическая дата для одновременной отметки выполнения и прикрепления акта
         objectPath:
           type: string
           description: objectPath из ответа на запрос ссылки загрузки
@@ -4501,6 +6743,8 @@ components:
         manager: { type: string }
         managerContact: { type: string }
         deliveryType: { type: string }
+        serviceMode:
+          $ref: "#/components/schemas/SiteServiceMode"
         features: { type: string }
         client: { type: string }
         driver: { type: string }
@@ -4513,6 +6757,15 @@ components:
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
+
+    OrderSiteLookup:
+      type: object
+      required: [id, name, address, clientId]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        address: { type: string }
+        clientId: { type: string, format: uuid }
 
     ReceiptProductLookup:
       type: object
@@ -4583,11 +6836,15 @@ components:
 
     ShipmentOrderLookup:
       type: object
-      required: [id, clientName, isPaid, items]
+      required: [id, clientName, isPaid, status, summaryId, items]
       properties:
         id: { type: string, format: uuid }
         clientName: { type: string }
         isPaid: { type: boolean }
+        status:
+          $ref: "#/components/schemas/OperationalOrderStatus"
+        summaryId:
+          type: [string, "null"]
         items:
           type: array
           items: { $ref: "#/components/schemas/ShipmentOrderItemLookup" }

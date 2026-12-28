@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let assignments: any[] = [];
 
-vi.mock("@workspace/api-client-react", () => ({
+vi.mock("@workspace/api-client-react", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@workspace/api-client-react")>(),
   getGetLegacyDriverAssignmentsQueryKey: () => ["legacy-driver-assignments"],
   getListSitesQueryKey: () => ["sites"],
   useGetLegacyDriverAssignments: () => ({

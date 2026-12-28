@@ -181,6 +181,7 @@ test("single site creation requires a nonblank known trade name", async () => {
     manager: "Менеджер",
     director: "Руководитель",
     project: "Проект",
+    deliveryType: "коробочка",
   };
 
   for (const customer of [undefined, "", " \t "]) {
@@ -195,6 +196,7 @@ test("single site creation requires a nonblank known trade name", async () => {
   const response = await request("/sites", "POST", {
     ...baseBody,
     customer: `  ${tradeName}  `,
+    deliveryType: "коробочка",
   });
   assert.equal(response.status, 201);
   const created = (await response.json()) as { id: string; customer: string };

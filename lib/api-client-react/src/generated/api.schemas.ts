@@ -5,6 +5,248 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+export interface ScheduleFileRow {
+  /** @minimum 2 */
+  row: number;
+  /** @maxLength 500 */
+  siteName: string;
+  /** @maxLength 500 */
+  driverName: string;
+  /**
+   * ISO-дата, null для пустой ячейки; некорректная строка будет отмечена в отчёте
+   * @nullable
+   */
+  plannedDate: string | null;
+}
+
+export interface ScheduleReviewInput {
+  /** @pattern ^\d{4}-(0[1-9]|1[0-2])$ */
+  month: string;
+  /**
+   * @minItems 1
+   * @maxItems 10000
+   */
+  rows: ScheduleFileRow[];
+  fingerprint?: string;
+  selectedRows?: number[];
+}
+
+export type ScheduleReviewRowStatus =
+  (typeof ScheduleReviewRowStatus)[keyof typeof ScheduleReviewRowStatus];
+
+export const ScheduleReviewRowStatus = {
+  update: "update",
+  create: "create",
+  unchanged: "unchanged",
+  protected: "protected",
+  conflict: "conflict",
+} as const;
+
+export interface ScheduleReviewRow {
+  row: number;
+  siteName: string;
+  status: ScheduleReviewRowStatus;
+  reason: string;
+  /** @nullable */
+  oldDate: string | null;
+  /** @nullable */
+  newDate: string | null;
+  oldDriver: string;
+  newDriver: string;
+}
+
+export interface ScheduleReviewResult {
+  fingerprint: string;
+  updated: number;
+  created: number;
+  rows: ScheduleReviewRow[];
+}
+
+export type InventoryRecordKind =
+  (typeof InventoryRecordKind)[keyof typeof InventoryRecordKind];
+
+export const InventoryRecordKind = {
+  equipment: "equipment",
+  consumables: "consumables",
+  spare_parts: "spare_parts",
+} as const;
+
+/**
+ * Equipment requires inventoryNumber and quantity exactly 1. Consumables and spare parts require sku. Archived sites cannot be assigned.
+ */
+export interface InventoryRecordInput {
+  kind: InventoryRecordKind;
+  /**
+   * @minLength 1
+   * @maxLength 300
+   */
+  name: string;
+  /**
+   * @maxLength 300
+   * @nullable
+   */
+  type?: string | null;
+  /**
+   * @maxLength 300
+   * @nullable
+   */
+  model?: string | null;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   * @nullable
+   */
+  inventoryNumber?: string | null;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   * @nullable
+   */
+  sku?: string | null;
+  /**
+   * @minimum 0
+   * @maximum 1000000000
+   */
+  quantity: number;
+  /**
+   * @minLength 1
+   * @maxLength 50
+   */
+  unit: string;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  condition: string;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  status: string;
+  /** @nullable */
+  siteId?: string | null;
+  /**
+   * @maxLength 10000
+   * @nullable
+   */
+  notes?: string | null;
+}
+
+export interface InventoryRecordUpdate {
+  /**
+   * @minLength 1
+   * @maxLength 300
+   */
+  name?: string;
+  /**
+   * @maxLength 300
+   * @nullable
+   */
+  type?: string | null;
+  /**
+   * @maxLength 300
+   * @nullable
+   */
+  model?: string | null;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   * @nullable
+   */
+  inventoryNumber?: string | null;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   * @nullable
+   */
+  sku?: string | null;
+  /**
+   * @minimum 0
+   * @maximum 1000000000
+   */
+  quantity?: number;
+  /**
+   * @minLength 1
+   * @maxLength 50
+   */
+  unit?: string;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  condition?: string;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  status?: string;
+  /** @nullable */
+  siteId?: string | null;
+  /**
+   * @maxLength 10000
+   * @nullable
+   */
+  notes?: string | null;
+}
+
+export interface InventoryRecord {
+  id: string;
+  kind: InventoryRecordKind;
+  name: string;
+  /** @nullable */
+  type: string | null;
+  /** @nullable */
+  model: string | null;
+  /** @nullable */
+  inventoryNumber: string | null;
+  /** @nullable */
+  sku: string | null;
+  quantity: number;
+  unit: string;
+  condition: string;
+  status: string;
+  /** @nullable */
+  siteId: string | null;
+  /** @nullable */
+  notes: string | null;
+}
+
+export interface InventoryRecordImport {
+  /**
+   * @minItems 1
+   * @maxItems 1000
+   */
+  rows: InventoryRecordInput[];
+}
+
+export interface InventoryRecordImportResult {
+  records: InventoryRecord[];
+  created: number;
+}
+
+export interface InventoryRecordRowError {
+  /**
+   * One-based row index
+   * @minimum 1
+   */
+  row: number;
+  field: string;
+  error: string;
+}
+
+export interface InventoryRecordImportError {
+  error: string;
+  errors: InventoryRecordRowError[];
+}
+
+/**
+ * Календарный месяц YYYY-MM, год 1000–9999, месяц 01–12
+ * @minLength 7
+ * @maxLength 7
+ * @pattern ^[1-9]\d{3}-(0[1-9]|1[0-2])$
+ */
+export type CalendarMonth = string;
+
 export interface UserImpersonationTicket {
   /**
    * Short-lived, one-time Clerk ticket
@@ -138,7 +380,14 @@ export interface UpdateGoodsReceiptInput {
 }
 
 export interface CreateProductsBulkInput {
+  /** @minItems 1 */
   items: CreateProductInput[];
+}
+
+export interface ProductImportResult {
+  products: Product[];
+  created: number;
+  updated: number;
 }
 
 export interface UpdateProductInput {
@@ -152,6 +401,17 @@ export interface UpdateProductInput {
   supplier?: string | null;
   supplierContact?: string | null;
 }
+
+/**
+ * Формат обслуживания объекта, независимый от типа отдельной доставки
+ */
+export type SiteServiceMode =
+  (typeof SiteServiceMode)[keyof typeof SiteServiceMode];
+
+export const SiteServiceMode = {
+  monthly: "monthly",
+  additional_only: "additional_only",
+} as const;
 
 export interface PendingClosureRequest {
   id: string;
@@ -183,6 +443,11 @@ export interface Site {
   manager: string;
   /** Контакт менеджера */
   managerContact: string;
+  /**
+   * Код магазина (уникальный, используется внешними интеграциями)
+   * @nullable
+   */
+  storeCode?: string | null;
   /** Закреплённый руководитель */
   director: string;
   /** Закреплённый проект */
@@ -196,6 +461,7 @@ export interface Site {
   driver: string;
   /** Тип поставки (из справочника delivery_types; может быть пустым) */
   deliveryType: string;
+  serviceMode?: SiteServiceMode;
   /** Особенности работы объекта или подъезда большой машины */
   features: string;
   /** Дата, с которой объект закрыт (null — объект работает) */
@@ -248,11 +514,18 @@ export interface SiteWriteInputBase {
   clientId: string;
   manager: string;
   managerContact?: string;
+  /**
+   * Код магазина; пустая строка или null очищает значение
+   * @maxLength 64
+   * @nullable
+   */
+  storeCode?: string | null;
   director: string;
   project: string;
   /** @nullable */
   driverUserId?: string | null;
   deliveryType?: string;
+  serviceMode?: SiteServiceMode;
   features?: string;
 }
 
@@ -279,11 +552,18 @@ export interface UpdateSiteInput {
   clientId: string;
   manager?: string;
   managerContact?: string;
+  /**
+   * Код магазина; пустая строка или null очищает значение
+   * @maxLength 64
+   * @nullable
+   */
+  storeCode?: string | null;
   director?: string;
   project?: string;
   /** @nullable */
   driverUserId?: string | null;
   deliveryType?: string;
+  serviceMode?: SiteServiceMode;
   features?: string;
 }
 
@@ -304,6 +584,7 @@ export interface SiteChangeProposal {
   /** @nullable */
   driverUserId?: string | null;
   deliveryType?: string;
+  serviceMode?: SiteServiceMode;
 }
 
 export type SiteClosurePayloadKind =
@@ -406,6 +687,20 @@ export const DeliveryWorkflowStatus = {
   closed: "closed",
 } as const;
 
+/**
+ * Review state for a bot-created additional order; null means no review is required
+ * @nullable
+ */
+export type DeliveryAdditionalOrderStatus =
+  | (typeof DeliveryAdditionalOrderStatus)[keyof typeof DeliveryAdditionalOrderStatus]
+  | null;
+
+export const DeliveryAdditionalOrderStatus = {
+  pending_confirmation: "pending_confirmation",
+  confirmed: "confirmed",
+  rejected: "rejected",
+} as const;
+
 export interface AdditionalDeliveryOrderItem {
   productId: string;
   productName: string;
@@ -419,6 +714,11 @@ export interface Delivery {
   siteId: string;
   siteName: string;
   siteAddress: string;
+  /**
+   * Торговая сеть из торгового названия объекта, не клиент-юрлицо
+   * @nullable
+   */
+  tradeNetworkName?: string | null;
   /**
    * Current client resolved from the delivery site
    * @nullable
@@ -462,12 +762,8 @@ export interface Delivery {
    * @nullable
    */
   deliveryType?: string | null;
-  /**
-   * Месяц владения строкой графика; null возможен только у legacy rows
-   * @nullable
-   * @pattern ^\d{4}-(0[1-9]|1[0-2])$
-   */
-  scheduleMonth: string | null;
+  /** Месяц владения строкой графика; null возможен только у legacy rows */
+  scheduleMonth: CalendarMonth | null;
   /** Фактическая дата доставки (редактируемая) */
   actualDate: string | null;
   /** @nullable */
@@ -486,6 +782,21 @@ export interface Delivery {
   rescheduledFromDate: string | null;
   rescheduledBy: string | null;
   rescheduledAt: string | null;
+  /**
+   * Review state for a bot-created additional order; null means no review is required
+   * @nullable
+   */
+  additionalOrderStatus: DeliveryAdditionalOrderStatus;
+  /**
+   * Why the additional order requires logistician confirmation
+   * @nullable
+   */
+  confirmReason: string | null;
+  /**
+   * Logistician comment explaining why the additional order was rejected
+   * @nullable
+   */
+  rejectReason?: string | null;
   /** Количество приложенных фото-актов */
   photosCount: number;
   createdAt: string;
@@ -519,11 +830,7 @@ export interface CreateDeliveryInput {
    * @nullable
    */
   deliveryType?: string | null;
-  /**
-   * @nullable
-   * @pattern ^\d{4}-(0[1-9]|1[0-2])$
-   */
-  scheduleMonth?: string | null;
+  scheduleMonth?: CalendarMonth | null;
 }
 
 export interface OrderItemInput {
@@ -536,14 +843,54 @@ export interface OrderItemInput {
 
 export interface AdditionalDeliveryOrderInput {
   /**
-   * Delivery type selected from the catalog and different from the source delivery
+   * Delivery type selected independently from the catalog
    * @minLength 1
    */
   deliveryType: string;
   note?: string | null;
-  /** @minItems 1 */
+  /**
+   * Empty only for standard service types закрытие, открывашка, отмывка
+   * @minItems 0
+   */
   items: OrderItemInput[];
   requestId: string;
+  /** @maxLength 255 */
+  sourceChat?: string | null;
+  /** @maxLength 255 */
+  sourceAuthor?: string | null;
+  /** @nullable */
+  sourceMessageAt?: string | null;
+  /** @maxLength 255 */
+  sourceMessageId?: string | null;
+  /** @maxLength 4000 */
+  sourceText?: string | null;
+  /** Whether the MAX bot flags this order for logistician review */
+  needsConfirmation?: boolean;
+  /**
+   * Explanation shown to the logistician when review is required
+   * @maxLength 1000
+   * @nullable
+   */
+  confirmReason?: string | null;
+}
+
+export type AdditionalOrderReviewInputDecision =
+  (typeof AdditionalOrderReviewInputDecision)[keyof typeof AdditionalOrderReviewInputDecision];
+
+export const AdditionalOrderReviewInputDecision = {
+  confirm: "confirm",
+  reject: "reject",
+} as const;
+
+export interface AdditionalOrderReviewInput {
+  decision: AdditionalOrderReviewInputDecision;
+  /** Required when confirming; the selected active primary delivery for the same site */
+  targetDeliveryId?: string;
+  /**
+   * Required when decision is reject; ignored values are rejected for confirm
+   * @maxLength 1000
+   */
+  rejectReason?: string;
 }
 
 export interface AdditionalDeliveryOrderResult {
@@ -551,13 +898,18 @@ export interface AdditionalDeliveryOrderResult {
   deliveryId: string;
 }
 
+export interface DeliveryScheduleImportStatus {
+  month: string;
+  imported: boolean;
+  canImport: boolean;
+}
+
 export interface CreateDeliveriesBulkInput {
   items: CreateDeliveryInput[];
 }
 
 export interface ReplaceDeliveriesBulkInput {
-  /** @pattern ^\d{4}-(0[1-9]|1[0-2])$ */
-  month: string;
+  month: CalendarMonth;
   items: CreateDeliveryInput[];
 }
 
@@ -571,6 +923,31 @@ export interface UpdateDeliveriesActualBulkInput {
 }
 
 export interface UpdateDeliveriesActualBulkResult {
+  /** @minimum 0 */
+  updated: number;
+}
+
+export interface UpdateDeliveriesBulkSnapshot {
+  id: string;
+  /** @nullable */
+  expectedDriverUserId: string | null;
+  /** @nullable */
+  expectedPlannedDate: string | null;
+}
+
+export interface UpdateDeliveriesBulkInput {
+  /**
+   * Explicit snapshot of every client-filtered delivery across all pages, not only the current page
+   * @minItems 1
+   * @maxItems 5000
+   */
+  deliveries: UpdateDeliveriesBulkSnapshot[];
+  /** @nullable */
+  driverUserId?: string | null;
+  plannedDate?: string;
+}
+
+export interface UpdateDeliveriesBulkResult {
   /** @minimum 0 */
   updated: number;
 }
@@ -613,7 +990,7 @@ export interface DriverCount {
 }
 
 export interface DeliveryDashboardSummary {
-  month: string;
+  month: CalendarMonth;
   totalScheduled: number;
   /** Количество доставок без назначенной даты в выбранном месяце */
   undatedCount: number;
@@ -681,6 +1058,328 @@ export interface CreateClientInput {
 export interface UpdateClientInput {
   name?: string;
   contact?: string | null;
+}
+
+export interface InvoicePayer {
+  id: string;
+  legalName: string;
+  /** @nullable */
+  inn: string | null;
+  deliveryBilledSeparately: boolean;
+}
+
+export interface InvoicePayerUpdateInput {
+  /** @minLength 1 */
+  legalName?: string;
+  /**
+   * @nullable
+   * @pattern ^[0-9]{0,12}$
+   */
+  inn?: string | null;
+  deliveryBilledSeparately?: boolean;
+}
+
+export interface InvoiceSettings {
+  accountingSince: string;
+  vatRate: number;
+  pricesIncludeVat: boolean;
+  /** @minimum 0 */
+  deliveryPricePerPoint: number;
+}
+
+export interface InvoiceSettingsUpdateInput {
+  accountingSince?: string;
+  /** @minimum 0 */
+  deliveryPricePerPoint?: number;
+}
+
+export interface InvoiceClientAssignment {
+  id: string;
+  name: string;
+  /** @nullable */
+  defaultPayerId: string | null;
+  /** @nullable */
+  defaultPayerName: string | null;
+}
+
+export interface InvoiceSiteAssignment {
+  id: string;
+  name: string;
+  address: string;
+  branch: string;
+  clientId: string;
+  clientName: string;
+  /** @nullable */
+  payerId: string | null;
+  /** @nullable */
+  payerName: string | null;
+  /** @nullable */
+  effectivePayerId: string | null;
+  /** @nullable */
+  effectivePayerName: string | null;
+}
+
+export interface InvoicePayerAssignments {
+  clients: InvoiceClientAssignment[];
+  sites: InvoiceSiteAssignment[];
+}
+
+export type InvoicePayerAssignmentInputScope =
+  (typeof InvoicePayerAssignmentInputScope)[keyof typeof InvoicePayerAssignmentInputScope];
+
+export const InvoicePayerAssignmentInputScope = {
+  client: "client",
+  site: "site",
+} as const;
+
+export interface InvoicePayerAssignmentInput {
+  scope: InvoicePayerAssignmentInputScope;
+  targetId: string;
+  /** @nullable */
+  payerId?: string | null;
+}
+
+export interface InvoicePayerAssignmentsUpdateInput {
+  /** @minItems 1 */
+  assignments: InvoicePayerAssignmentInput[];
+}
+
+export interface InvoicePayerAssignmentsUpdateResponse {
+  /** @minimum 0 */
+  updated: number;
+}
+
+export interface InvoicePreviewItem {
+  productId: string;
+  name: string;
+  unit: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  purchasePrice: number;
+  belowCost: boolean;
+  orderPrices: number[];
+}
+
+export type InvoicePreviewDeliveryActStatus =
+  (typeof InvoicePreviewDeliveryActStatus)[keyof typeof InvoicePreviewDeliveryActStatus];
+
+export const InvoicePreviewDeliveryActStatus = {
+  none: "none",
+  pending: "pending",
+  approved: "approved",
+} as const;
+
+export interface InvoicePreviewDelivery {
+  id: string;
+  siteId: string;
+  siteName: string;
+  address: string;
+  clientId: string;
+  clientName: string;
+  /** @nullable */
+  payerId: string | null;
+  /** @nullable */
+  payerName: string | null;
+  branch: string;
+  driver: string;
+  actualDate: string;
+  deliveryType: string;
+  actStatus: InvoicePreviewDeliveryActStatus;
+  eligible: boolean;
+  /** @nullable */
+  blockerReason: string | null;
+  additionalOrder: boolean;
+  items: InvoicePreviewItem[];
+  goodsAmount: number;
+  pointKey: string;
+  /** @nullable */
+  goodsInvoice: string | null;
+  /** @nullable */
+  serviceInvoice: string | null;
+}
+
+export interface InvoicePreview {
+  settings: InvoiceSettings;
+  deliveries: InvoicePreviewDelivery[];
+  payers: InvoicePayer[];
+  branches: string[];
+  deliveryTypes: string[];
+  /** @minimum 0 */
+  deliveryPoints: number;
+  /** @minimum 0 */
+  freeServicePoints: number;
+  /** @minimum 0 */
+  additionalOrderCount: number;
+  /** @minimum 0 */
+  additionalOrderAmount: number;
+}
+
+export type InvoiceRequestLineLineType =
+  (typeof InvoiceRequestLineLineType)[keyof typeof InvoiceRequestLineLineType];
+
+export const InvoiceRequestLineLineType = {
+  product: "product",
+  delivery: "delivery",
+  manual: "manual",
+} as const;
+
+export interface InvoiceRequestLine {
+  id: string;
+  /** @nullable */
+  productId: string | null;
+  lineType: InvoiceRequestLineLineType;
+  name: string;
+  unit: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  vatAmount: number;
+  purchasePrice: number;
+  belowCost: boolean;
+  sourceOrderPrices: number[];
+  /** @nullable */
+  originalQuantity: number | null;
+  /** @nullable */
+  originalUnitPrice: number | null;
+  /** @nullable */
+  adjustmentReason: string | null;
+}
+
+export type InvoiceRequestDeliveryActStatus =
+  (typeof InvoiceRequestDeliveryActStatus)[keyof typeof InvoiceRequestDeliveryActStatus];
+
+export const InvoiceRequestDeliveryActStatus = {
+  none: "none",
+  pending: "pending",
+  approved: "approved",
+} as const;
+
+export interface InvoiceRequestDelivery {
+  deliveryId: string;
+  siteId: string;
+  siteName: string;
+  siteAddress: string;
+  clientName: string;
+  branch: string;
+  driver: string;
+  actualDate: string;
+  deliveryType: string;
+  actStatus: InvoiceRequestDeliveryActStatus;
+  goods: boolean;
+  service: boolean;
+}
+
+export type InvoiceRequestStatus =
+  (typeof InvoiceRequestStatus)[keyof typeof InvoiceRequestStatus];
+
+export const InvoiceRequestStatus = {
+  draft: "draft",
+  sent: "sent",
+  cancelled: "cancelled",
+} as const;
+
+export interface InvoiceRequest {
+  id: string;
+  payerId: string;
+  payerName: string;
+  /** @nullable */
+  payerInn: string | null;
+  periodLabel: string;
+  periodStart: string;
+  periodEnd: string;
+  invoiceDate: string;
+  /** @nullable */
+  branch: string | null;
+  deliveryTypes: string[];
+  comment: string;
+  status: InvoiceRequestStatus;
+  /** @minimum 0 */
+  deliveryPointCount: number;
+  subtotal: number;
+  vatAmount: number;
+  total: number;
+  createdAt: string;
+  /** @nullable */
+  sentAt: string | null;
+  /** @nullable */
+  cancelledAt: string | null;
+  /** @nullable */
+  cancelReason: string | null;
+  lines: InvoiceRequestLine[];
+  deliveries: InvoiceRequestDelivery[];
+}
+
+export type InvoiceRequestInputActMode =
+  (typeof InvoiceRequestInputActMode)[keyof typeof InvoiceRequestInputActMode];
+
+export const InvoiceRequestInputActMode = {
+  with_act: "with_act",
+  approved: "approved",
+  all: "all",
+} as const;
+
+export interface InvoiceRequestInput {
+  payerId: string;
+  withDelivery: boolean;
+  /** @minItems 1 */
+  deliveryIds?: string[];
+  /** @minLength 1 */
+  periodLabel: string;
+  periodStart: string;
+  periodEnd: string;
+  invoiceDate: string;
+  /** @nullable */
+  branch?: string | null;
+  deliveryTypes: string[];
+  comment: string;
+  actMode: InvoiceRequestInputActMode;
+}
+
+export interface InvoiceLineUpdateInput {
+  id: string;
+  /** @minimum 0 */
+  quantity: number;
+  /** @minimum 0 */
+  unitPrice: number;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface InvoiceManualLineInput {
+  /** @minLength 1 */
+  name: string;
+  unit: string;
+  /** @minimum 0 */
+  quantity: number;
+  /** @minimum 0 */
+  unitPrice: number;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface InvoiceRequestUpdateInput {
+  /** @minLength 1 */
+  periodLabel?: string;
+  invoiceDate?: string;
+  comment?: string;
+  lineUpdates?: InvoiceLineUpdateInput[];
+  addLines?: InvoiceManualLineInput[];
+  deleteLineIds?: string[];
+}
+
+export interface InvoiceCancelInput {
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface InvoiceLegacyOrder {
+  id: string;
+  clientName: string;
+  createdAt: string;
+  /** @nullable */
+  plannedMonth: string | null;
+  problem: string;
 }
 
 export type Section = (typeof Section)[keyof typeof Section];
@@ -801,6 +1500,336 @@ export interface LegacyDriverAssignmentResolutionResult {
   totalUpdated: number;
 }
 
+export interface BotSite {
+  id: string;
+  /** @nullable */
+  storeCode: string | null;
+  name: string;
+  address: string;
+  branch: string;
+  client: string;
+}
+
+export interface BotProduct {
+  id: string;
+  sku: string;
+  name: string;
+  unit: string;
+}
+
+export type BotSiteDeliveriesSite = {
+  id: string;
+  /** @nullable */
+  storeCode: string | null;
+  name: string;
+};
+
+/**
+ * @nullable
+ */
+export type BotDeliveryAdditionalOrderStatus =
+  | (typeof BotDeliveryAdditionalOrderStatus)[keyof typeof BotDeliveryAdditionalOrderStatus]
+  | null;
+
+export const BotDeliveryAdditionalOrderStatus = {
+  pending_confirmation: "pending_confirmation",
+  confirmed: "confirmed",
+  rejected: "rejected",
+} as const;
+
+/**
+ * Delivery row returned to the external MAX bot
+ */
+export interface BotDelivery {
+  /** @nullable */
+  additionalOrderStatus?: BotDeliveryAdditionalOrderStatus;
+  /** @nullable */
+  confirmReason?: string | null;
+  /** @nullable */
+  rejectReason?: string | null;
+  [key: string]: unknown;
+}
+
+export interface BotSiteDeliveries {
+  site: BotSiteDeliveriesSite;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  month: string;
+  deliveries: BotDelivery[];
+}
+
+export interface BotOrderSource {
+  /** @nullable */
+  chat: string | null;
+  /** @nullable */
+  author: string | null;
+  /** @nullable */
+  messageAt: string | null;
+  /** @nullable */
+  messageId: string | null;
+  /** @nullable */
+  text: string | null;
+}
+
+/**
+ * @nullable
+ */
+export type BotOrderDeliveryAdditionalOrderStatus =
+  | (typeof BotOrderDeliveryAdditionalOrderStatus)[keyof typeof BotOrderDeliveryAdditionalOrderStatus]
+  | null;
+
+export const BotOrderDeliveryAdditionalOrderStatus = {
+  pending_confirmation: "pending_confirmation",
+  confirmed: "confirmed",
+  rejected: "rejected",
+} as const;
+
+export type BotOrderDelivery = {
+  id: string;
+  /** @nullable */
+  plannedDate: string | null;
+  /** @nullable */
+  actualDate: string | null;
+  /** @nullable */
+  driverUserId: string | null;
+  /** @nullable */
+  additionalOrderStatus?: BotOrderDeliveryAdditionalOrderStatus;
+  /** @nullable */
+  confirmReason?: string | null;
+} | null;
+
+export type BotOrderItemsItem = {
+  productId: string;
+  /** @nullable */
+  productName: string | null;
+  quantity: number;
+  price: number;
+};
+
+export interface BotOrder {
+  id: string;
+  siteId: string;
+  siteName: string;
+  createdAt: string;
+  /** @nullable */
+  note: string | null;
+  source: BotOrderSource | null;
+  delivery: BotOrderDelivery;
+  items: BotOrderItemsItem[];
+}
+
+export interface BotFleetDriverSummary {
+  /** @nullable */
+  driverUserId: string | null;
+  driverName: string;
+  planned: number;
+  done: number;
+}
+
+export interface BotFleetSummary {
+  date: string;
+  planned: number;
+  done: number;
+  byDriver: BotFleetDriverSummary[];
+  deliveries: BotDelivery[];
+}
+
+export interface BotDeliveryChange {
+  eventId: string;
+  changedAt: string;
+  action: string;
+  delivery: BotDelivery;
+  linkedDelivery: BotDelivery | null;
+}
+
+export interface BotDeliveryChanges {
+  changes: BotDeliveryChange[];
+  nextSince: string;
+  hasMore: boolean;
+}
+
+export type BotAdditionalOrderInputItemsItem = {
+  productId: string;
+  /**
+   * @maximum 9999999999.99
+   * @exclusiveMinimum 0
+   */
+  quantity: number;
+};
+
+export type BotAdditionalOrderInput = unknown & {
+  /** @minLength 1 */
+  storeCode?: string;
+  siteId?: string;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  siteName?: string;
+  /**
+   * Omitted selects the nearest future primary delivery; explicit null keeps the additional order undated
+   * @nullable
+   */
+  plannedDate?: string | null;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  scheduleMonth?: string;
+  /** @minLength 1 */
+  deliveryType?: string;
+  driverPhone?: string;
+  /** @maxLength 4000 */
+  chatText: string;
+  /** Caller-supplied flag for logistician review; server-side review rules may also set it */
+  needsConfirmation?: boolean;
+  /**
+   * Required when needsConfirmation is true
+   * @maxLength 1000
+   * @nullable
+   */
+  confirmReason?: string | null;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  sourceChat: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  sourceAuthor: string;
+  sourceMessageAt: string;
+  /**
+   * @minItems 1
+   * @maxItems 100
+   */
+  items: BotAdditionalOrderInputItemsItem[];
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  messageId: string;
+};
+
+export interface BotDeliveryCommentInput {
+  /**
+   * @minLength 1
+   * @maxLength 4000
+   */
+  comment: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  messageId?: string;
+}
+
+export interface BotDeliveryCommentResult {
+  delivery: BotDelivery;
+  alreadyAdded: boolean;
+}
+
+export type BotAdditionalOrderResultRoutedToRole =
+  (typeof BotAdditionalOrderResultRoutedToRole)[keyof typeof BotAdditionalOrderResultRoutedToRole];
+
+export const BotAdditionalOrderResultRoutedToRole = {
+  logistician: "logistician",
+} as const;
+
+/**
+ * Katya is returned for an undated order or one awaiting logistician confirmation
+ */
+export type BotAdditionalOrderResultRoutedTo = {
+  name: string;
+  role: BotAdditionalOrderResultRoutedToRole;
+} | null;
+
+export interface BotAdditionalOrderResult {
+  delivery: BotDelivery;
+  linkedDelivery: BotDelivery | null;
+  /** @nullable */
+  deliveryDate: string | null;
+  /** Katya is returned for an undated order or one awaiting logistician confirmation */
+  routedTo: BotAdditionalOrderResultRoutedTo;
+  alreadyCreated: boolean;
+}
+
+export interface OrderSource {
+  /** @nullable */
+  chat: string | null;
+  /** @nullable */
+  author: string | null;
+  /** @nullable */
+  messageAt: string | null;
+  /** @nullable */
+  messageId: string | null;
+  /** @nullable */
+  text: string | null;
+}
+
+export type BotApiKeyScopesItem =
+  (typeof BotApiKeyScopesItem)[keyof typeof BotApiKeyScopesItem];
+
+export const BotApiKeyScopesItem = {
+  "sites:read": "sites:read",
+  "products:read": "products:read",
+  "deliveries:read": "deliveries:read",
+  "orders:read": "orders:read",
+  "additional_orders:create": "additional_orders:create",
+  "deliveries:comment": "deliveries:comment",
+  "deliveries:complete": "deliveries:complete",
+  "deliveries:act": "deliveries:act",
+  "deliveries:reassign": "deliveries:reassign",
+} as const;
+
+export interface BotApiKey {
+  id: string;
+  name: string;
+  /** Первые символы ключа для узнавания */
+  keyPrefix: string;
+  scopes: BotApiKeyScopesItem[];
+  actingUserId: string;
+  actingUserName: string;
+  createdAt: string;
+  /** @nullable */
+  lastUsedAt: string | null;
+  /** @nullable */
+  revokedAt: string | null;
+}
+
+export type CreateBotApiKeyInputScopesItem =
+  (typeof CreateBotApiKeyInputScopesItem)[keyof typeof CreateBotApiKeyInputScopesItem];
+
+export const CreateBotApiKeyInputScopesItem = {
+  "sites:read": "sites:read",
+  "products:read": "products:read",
+  "deliveries:read": "deliveries:read",
+  "orders:read": "orders:read",
+  "additional_orders:create": "additional_orders:create",
+  "deliveries:comment": "deliveries:comment",
+  "deliveries:complete": "deliveries:complete",
+  "deliveries:act": "deliveries:act",
+  "deliveries:reassign": "deliveries:reassign",
+} as const;
+
+export interface CreateBotApiKeyInput {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  name: string;
+  /** Сотрудник с правом на график доставок, от имени которого бот создаёт доп.заказы и переводит доставки */
+  actingUserId: string;
+  /**
+   * Набор разрешений ключа; если не указан, применяются базовые права
+   * @minItems 1
+   */
+  scopes?: CreateBotApiKeyInputScopesItem[];
+}
+
+export interface CreatedBotApiKey {
+  /** Полный ключ; показывается только один раз */
+  key: string;
+  item: BotApiKey;
+}
+
 export interface ErrorResponse {
   error: string;
 }
@@ -917,17 +1946,79 @@ export interface OrderItem {
   remainingQuantity: number;
 }
 
+/**
+ * Статус связанной доставки (если доставка привязана к заказу)
+ * @nullable
+ */
+export type OrderDeliveryStatus =
+  | (typeof OrderDeliveryStatus)[keyof typeof OrderDeliveryStatus]
+  | null;
+
+export const OrderDeliveryStatus = {
+  planned: "planned",
+  undated: "undated",
+  done: "done",
+  closed: "closed",
+  pending_confirmation: "pending_confirmation",
+  rejected: "rejected",
+  archived: "archived",
+} as const;
+
+export type OperationalOrderStatus =
+  (typeof OperationalOrderStatus)[keyof typeof OperationalOrderStatus];
+
+export const OperationalOrderStatus = {
+  draft: "draft",
+  shipped: "shipped",
+  delivered: "delivered",
+  awaiting_payment: "awaiting_payment",
+  paid: "paid",
+} as const;
+
 export interface Order {
+  status: OperationalOrderStatus;
+  orderNumber: string;
+  /** @nullable */
+  summaryId: string | null;
+  /** @nullable */
+  fulfillmentDeliveryId: string | null;
   id: string;
   clientId: string;
   clientName: string;
-  /** Вычисляется автоматически — true, если сумма платежей >= totalAmount */
+  /** @nullable */
+  siteId: string | null;
+  /** @nullable */
+  siteName: string | null;
+  /** @nullable */
+  siteAddress: string | null;
+  /** Статус сводного счёта имеет приоритет; без счёта сохраняется историческая оплата или сумма платежей >= totalAmount */
   isPaid: boolean;
   /** Сумма всех платежей по заказу */
   paidAmount: number;
   /** Превышение суммы платежей над totalAmount (переплата) */
   overpaidAmount: number;
   note: string | null;
+  source: OrderSource | null;
+  /**
+   * Effective month; sourced from original delivery plannedDate or undated scheduleMonth when linked.
+   * @nullable
+   * @pattern ^[0-9]{4}-(?:0[1-9]|1[0-2])$
+   */
+  plannedMonth: string | null;
+  /** True when month is derived from the linked delivery and cannot be edited independently. */
+  monthFromDelivery: boolean;
+  /** True only for an actual reverse deliveries.orderId link; ordinary explicit fulfillment links remain editable before billing. */
+  deliveryFromAdditionalOrder: boolean;
+  /**
+   * Selected primary delivery for a bot-created additional order, if assigned
+   * @nullable
+   */
+  additionalDeliveryParentId: string | null;
+  /**
+   * Статус связанной доставки (если доставка привязана к заказу)
+   * @nullable
+   */
+  deliveryStatus?: OrderDeliveryStatus;
   items: OrderItem[];
   /** Сумма всех позиций (quantity * price) */
   totalAmount: number;
@@ -935,19 +2026,104 @@ export interface Order {
 }
 
 export interface CreateOrderInput {
+  /** @pattern ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ */
+  plannedDeliveryDate: string;
+  /** @nullable */
+  fulfillmentDeliveryId?: string | null;
   clientId: string;
+  /** @nullable */
+  siteId: string | null;
   note?: string | null;
+  /** @pattern ^[0-9]{4}-(?:0[1-9]|1[0-2])$ */
+  plannedMonth: string;
   /** @minItems 1 */
   items: OrderItemInput[];
 }
 
 export interface UpdateOrderInput {
+  /** Reassign a bot-created additional order to an active primary delivery for the same site */
+  additionalDeliveryParentId?: string;
+  /** @nullable */
+  fulfillmentDeliveryId?: string | null;
+  /** @nullable */
+  siteId?: string | null;
   note?: string | null;
+  /** @pattern ^[0-9]{4}-(?:0[1-9]|1[0-2])$ */
+  plannedMonth?: string;
   /**
    * Полная замена списка позиций заказа. Нельзя уменьшить количество ниже уже отгруженного по позиции, и нельзя убрать позицию, если по ней уже была отгрузка.
    * @minItems 1
    */
   items?: OrderItemInput[];
+}
+
+export interface OrderSummaryPeriodInput {
+  clientId: string;
+  /** @pattern ^[0-9]{4}-(?:0[1-9]|1[0-2])$ */
+  periodFrom: string;
+  /** @pattern ^[0-9]{4}-(?:0[1-9]|1[0-2])$ */
+  periodTo: string;
+}
+
+export type CreateOrderSummaryInput = OrderSummaryPeriodInput & {
+  requestId: string;
+};
+
+export interface OrderSummarySource {
+  id: string;
+  number: string;
+}
+
+export interface OrderSummaryBlocker {
+  id: string;
+  number: string;
+  status: OperationalOrderStatus;
+  reason: string;
+}
+
+export interface OrderSummaryLine {
+  productId: string;
+  productName: string;
+  unit: string;
+  quantity: number;
+  price: number;
+  total: number;
+}
+
+export interface OrderSummaryPreview {
+  orders: OrderSummarySource[];
+  blockers: OrderSummaryBlocker[];
+  items: OrderSummaryLine[];
+  totalAmount: number;
+}
+
+export interface OrderSummaryConflict {
+  error: string;
+  blockers: OrderSummaryBlocker[];
+}
+
+export type OrderSummaryStatus =
+  (typeof OrderSummaryStatus)[keyof typeof OrderSummaryStatus];
+
+export const OrderSummaryStatus = {
+  awaiting_payment: "awaiting_payment",
+  paid: "paid",
+} as const;
+
+export interface OrderSummary {
+  id: string;
+  number: string;
+  clientId: string;
+  clientName: string;
+  periodFrom: string;
+  periodTo: string;
+  status: OrderSummaryStatus;
+  totalAmount: number;
+  createdAt: string;
+  /** @nullable */
+  paidAt: string | null;
+  orders: OrderSummarySource[];
+  items: OrderSummaryLine[];
 }
 
 export interface OrderPayment {
@@ -1043,12 +2219,36 @@ export interface DeliveryPhoto {
   /** Путь объекта в хранилище (использовать как /api/storage{objectPath}) */
   objectPath: string;
   fileName: string;
+  /** @maxLength 200 */
+  caption: string | null;
   mimeType: string;
   uploadedBy: string;
   createdAt: string;
 }
 
+export interface DeliveryActFilenameRepairExample {
+  before: string;
+  after: string;
+}
+
+export interface DeliveryActFilenameRepairResult {
+  repairedCount: number;
+  unresolvedCount: number;
+  /** @maxItems 5 */
+  examples: DeliveryActFilenameRepairExample[];
+}
+
+export interface UpdateDeliveryPhotoCaptionInput {
+  /** @maxLength 200 */
+  caption: string | null;
+}
+
 export interface AddDeliveryPhotoInput {
+  /**
+   * Явно подтверждённая фактическая дата для одновременной отметки выполнения и прикрепления акта
+   * @pattern ^[0-9]{4}-[0-9]{2}-[0-9]{2}$
+   */
+  confirmedActualDate?: string;
   /** objectPath из ответа на запрос ссылки загрузки */
   objectPath: string;
   fileName: string;
@@ -1160,6 +2360,7 @@ export interface DeliverySiteLookup {
   manager: string;
   managerContact?: string;
   deliveryType: string;
+  serviceMode?: SiteServiceMode;
   features: string;
   client: string;
   driver: string;
@@ -1171,6 +2372,13 @@ export interface DeliverySiteLookup {
 export interface NamedLookup {
   id: string;
   name: string;
+}
+
+export interface OrderSiteLookup {
+  id: string;
+  name: string;
+  address: string;
+  clientId: string;
 }
 
 export interface ReceiptProductLookup {
@@ -1218,6 +2426,9 @@ export interface ShipmentOrderLookup {
   id: string;
   clientName: string;
   isPaid: boolean;
+  status: OperationalOrderStatus;
+  /** @nullable */
+  summaryId: string | null;
   items: ShipmentOrderItemLookup[];
 }
 
@@ -1237,6 +2448,11 @@ export interface UploadUrlResponse {
   objectPath: string;
 }
 
+export type ListInventoryRecordsParams = {
+  kind?: InventoryRecordKind;
+  siteId?: string;
+};
+
 export type ListProductsParams = {
   search?: string;
   categoryId?: string;
@@ -1255,13 +2471,19 @@ export type ListDeliveriesParams = {
   /**
    * Filter by month, format YYYY-MM
    */
-  month?: string;
+  month?: CalendarMonth;
   /**
-   * Filter deliveries with plannedDate >= dateFrom (format YYYY-MM-DD). Takes precedence over month when provided.
+   * Filter deliveries with plannedDate >= dateFrom (valid calendar date YYYY-MM-DD). Takes precedence over month when provided.
+   * @minLength 10
+   * @maxLength 10
+   * @pattern ^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$
    */
   dateFrom?: string;
   /**
-   * Filter deliveries with plannedDate <= dateTo (format YYYY-MM-DD). Takes precedence over month when provided.
+   * Filter deliveries with plannedDate <= dateTo (valid calendar date YYYY-MM-DD). Takes precedence over month when provided.
+   * @minLength 10
+   * @maxLength 10
+   * @pattern ^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$
    */
   dateTo?: string;
   siteId?: string;
@@ -1271,6 +2493,13 @@ export type ListDeliveriesParams = {
    * Return archived deliveries only; restricted to delivery editors
    */
   archived?: boolean;
+};
+
+export type GetDeliveryScheduleImportStatusParams = {
+  /**
+   * @pattern ^\d{4}-(0[1-9]|1[0-2])$
+   */
+  month: string;
 };
 
 export type DownloadDeliveryActsForPeriodParams = {
@@ -1340,13 +2569,113 @@ export type GetMySitesSummaryParams = {
   to?: string;
 };
 
+export type ListBotSitesParams = {
+  /**
+   * @maxLength 200
+   */
+  search?: string;
+};
+
+export type ListBotProductsParams = {
+  /**
+   * @maxLength 200
+   */
+  search?: string;
+};
+
+export type ListBotSiteDeliveriesParams = {
+  siteId: string;
+  /**
+   * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$
+   */
+  month: string;
+};
+
+export type SearchBotOrdersParams = {
+  siteId?: string;
+  storeCode?: string;
+  /**
+   * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$
+   */
+  month?: string;
+};
+
+export type GetBotFleetDeliveriesParams = {
+  date: string;
+};
+
+export type ListBotDeliveryChangesParams = {
+  since: string;
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+};
+
 export type ListClientsParams = {
   search?: string;
 };
 
+export type ListOrderSummariesParams = {
+  clientId?: string;
+  status?: ListOrderSummariesStatus;
+};
+
+export type ListOrderSummariesStatus =
+  (typeof ListOrderSummariesStatus)[keyof typeof ListOrderSummariesStatus];
+
+export const ListOrderSummariesStatus = {
+  awaiting_payment: "awaiting_payment",
+  paid: "paid",
+} as const;
+
+export type ListInvoicePayerAssignmentsParams = {
+  clientId?: string;
+  branch?: string;
+  search?: string;
+};
+
+export type PreviewInvoicesParams = {
+  dateFrom: string;
+  dateTo: string;
+  payerId?: string;
+  branch?: string;
+  deliveryTypes?: string[];
+  actMode?: PreviewInvoicesActMode;
+};
+
+export type PreviewInvoicesActMode =
+  (typeof PreviewInvoicesActMode)[keyof typeof PreviewInvoicesActMode];
+
+export const PreviewInvoicesActMode = {
+  with_act: "with_act",
+  approved: "approved",
+  all: "all",
+} as const;
+
+export type ListInvoicesParams = {
+  status?: ListInvoicesStatus;
+  payerId?: string;
+};
+
+export type ListInvoicesStatus =
+  (typeof ListInvoicesStatus)[keyof typeof ListInvoicesStatus];
+
+export const ListInvoicesStatus = {
+  draft: "draft",
+  sent: "sent",
+  cancelled: "cancelled",
+} as const;
+
 export type ListOrdersParams = {
   clientId?: string;
   isPaid?: boolean;
+  /**
+   * Effective planned month (YYYY-MM), or "without" for orders without a month. Omit for all.
+   * @pattern ^(?:[0-9]{4}-(?:0[1-9]|1[0-2])|without)$
+   */
+  plannedMonth?: string;
 };
 
 export type ListShipmentsParams = {
@@ -1358,5 +2687,5 @@ export type GetDeliveryDashboardSummaryParams = {
   /**
    * Format YYYY-MM, defaults to current month
    */
-  month?: string;
+  month?: CalendarMonth;
 };

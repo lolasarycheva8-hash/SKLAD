@@ -5,6 +5,7 @@ import {
   text,
   timestamp,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { uniqueIndex } from "drizzle-orm/pg-core";
@@ -22,7 +23,7 @@ export const deliveriesTable = pgTable(
       .notNull()
       .references(() => sitesTable.id, { onDelete: "restrict" }),
     parentDeliveryId: uuid("parent_delivery_id"),
-    orderId: uuid("order_id").references(() => ordersTable.id, {
+    orderId: uuid("order_id").references((): AnyPgColumn => ordersTable.id, {
       onDelete: "restrict",
     }),
     // Preserve the old free-text assignment during the transition to users.
@@ -33,6 +34,11 @@ export const deliveriesTable = pgTable(
     plannedDate: date("planned_date", { mode: "string" }),
     correctedPlannedDate: date("corrected_planned_date", { mode: "string" }),
     deliveryType: text("delivery_type"),
+    additionalOrderStatus: text("additional_order_status", {
+      enum: ["pending_confirmation", "confirmed", "rejected"],
+    }),
+    confirmReason: text("confirm_reason"),
+    rejectReason: text("reject_reason"),
     scheduleMonth: text("schedule_month"),
     actualDate: date("actual_date", { mode: "string" }),
     actApprovedAt: timestamp("act_approved_at", { withTimezone: true }),

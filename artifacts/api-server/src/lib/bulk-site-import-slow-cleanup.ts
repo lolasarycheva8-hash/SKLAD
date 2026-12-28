@@ -27,3 +27,23 @@ export function startBulkSiteImportSlowWindowCleanup(options: {
   timer.unref();
   return () => clearInterval(timer);
 }
+export const BULK_SITE_IMPORT_SLOW_SIGNAL_REDELIVERY_INTERVAL_MS = 15_000;
+
+// Signals queued in the outbox but not yet logged (for example after a crash
+// between COMMIT and the log write) are resent at startup and then
+// periodically. Concurrent instances are safe: the dispatcher skips signals
+// locked by another instance.
+export function startBulkSiteImportSlowSignalRedelivery(options: {
+  dispatch: () => Promise<unknown>;
+  onError: (error: unknown) => void;
+  intervalMs?: number;
+}): () => void {
+  return startBulkSiteImportSlowWindowCleanup({
+    cleanup: async () => {
+      await options.dispatch();
+    },
+    onError: options.onError,
+    intervalMs:
+      options.intervalMs ?? BULK_SITE_IMPORT_SLOW_SIGNAL_REDELIVERY_INTERVAL_MS,
+  });
+}

@@ -1,3 +1,4 @@
+import { extractApiError, isApiError } from "@workspace/api-client-react";
 import { useState, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { usePermissions } from "@/hooks/use-permissions";
+import { useMoscowDeliveryDate } from "@/hooks/use-moscow-delivery-date";
 import { DeliveryPhotosDialog } from "@/components/delivery-photos-dialog";
 import { DeliveryCommentDialog } from "@/components/delivery-comment-dialog";
 import { cn } from "@/lib/utils";
@@ -23,23 +25,21 @@ import {
   AdditionalOrderItems,
   AdditionalOrderLabel,
   isAdditionalDelivery,
+  standardDeliveryLabel,
 } from "@/components/additional-order-display";
 
 type MyAdditionalDelivery = Delivery;
 
-function isoDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+function needsDeliveryAct(delivery: Delivery, month: string): boolean {
+  return !delivery.archivedAt && !!delivery.actualDate &&
+    (delivery.scheduleMonth ?? delivery.plannedDate?.slice(0, 7)) === month &&
+    delivery.photosCount === 0 && delivery.workflowStatus !== "closed";
 }
 
-const todayStr = isoDate(new Date());
-
 function moveDay(current: string, delta: number): string {
-  const d = new Date(current);
-  d.setDate(d.getDate() + delta);
-  return isoDate(d);
+  const d = new Date(`${current}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + delta);
+  return d.toISOString().slice(0, 10);
 }
 
 function FilterChip({ active, onClick, children }: any) {
@@ -47,7 +47,7 @@ function FilterChip({ active, onClick, children }: any) {
     <button
       onClick={onClick}
       className={cn(
-        "flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium transition-all whitespace-nowrap",
+        "flex min-h-9 items-center gap-1 px-2 py-1 rounded-full text-xs font-medium transition-all whitespace-nowrap",
         active
           ? "bg-slate-900 text-white shadow-sm"
           : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
@@ -56,6 +56,10 @@ function FilterChip({ active, onClick, children }: any) {
       {children}
     </button>
   );
+}
+
+function hasBadYear(...dates: (string | null | undefined)[]) {
+  return dates.some((date) => !!date && (Number(date.slice(0, 4)) < 2025 || Number(date.slice(0, 4)) > 2030));
 }
 
 function StatusBadge({ delivery, isOverdue }: { delivery: Delivery, isOverdue: boolean }) {
@@ -84,12 +88,20 @@ export default function MyDeliveries() {
   const { user, canView } = usePermissions();
   const canViewOrders =
     typeof canView === "function" && canView("orders");
-  const [selectedDate, setSelectedDate] = useState(todayStr);
+  const { today: todayStr, selectedDate, setSelectedDate } = useMoscowDeliveryDate();
+  const selectedMonth = selectedDate.slice(0, 7);
+  const monthLabel = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric" })
+    .format(new Date(`${selectedMonth}-01T12:00:00`));
   const [search, setSearch] = useState("");
-  const [activeFilter, setActiveFilter] = useState<"all" | "planned" | "done" | "closed" | "not_completed">("all");
+  const searchText = search.trim();
+  const isSearching = searchText.length > 0;
+  const [activeFilter, setActiveFilter] = useState<"all" | "planned" | "done" | "closed" | "not_completed" | "without_act">("planned");
 
   const [photosDelivery, setPhotosDelivery] = useState<Delivery | null>(null);
   const [commentDelivery, setCommentDelivery] = useState<Delivery | null>(null);
+
+  const missingActsQuery = useListMyDeliveries();
+  const missingActsCount = (missingActsQuery.data ?? []).filter(d => needsDeliveryAct(d, selectedMonth)).length;
 
   const {
     data: deliveries,
@@ -98,9 +110,9 @@ export default function MyDeliveries() {
     isFetching,
     refetch,
   } = useListMyDeliveries({
-    from: selectedDate,
-    to: selectedDate,
-    search: search.trim().length > 0 ? search.trim() : undefined,
+    from: isSearching || activeFilter === "without_act" ? undefined : selectedDate,
+    to: isSearching || activeFilter === "without_act" ? undefined : selectedDate,
+    search: isSearching ? searchText : undefined,
   });
 
   const isToday = selectedDate === todayStr;
@@ -120,6 +132,7 @@ export default function MyDeliveries() {
 
       if (d.workflowStatus === "closed") {
         c.closed++;
+        c.done++;
         cat = "closed";
       } else if (d.workflowStatus === "done") {
         c.done++;
@@ -132,6 +145,8 @@ export default function MyDeliveries() {
       if (
         activeFilter === "all" ||
         activeFilter === "planned" ||
+        (activeFilter === "done" && !!d.actualDate) ||
+        (activeFilter === "without_act" && needsDeliveryAct(d, selectedMonth)) ||
         activeFilter === cat
       ) {
         f.push(d);
@@ -139,14 +154,11 @@ export default function MyDeliveries() {
     }
 
     f.sort((a, b) => {
-      const aDone = !!a.actualDate ? 1 : 0;
-      const bDone = !!b.actualDate ? 1 : 0;
-      if (aDone !== bDone) return aDone - bDone;
-      return a.siteName.localeCompare(b.siteName);
+      return a.siteName.localeCompare(b.siteName) || a.id.localeCompare(b.id);
     });
 
     return { counts: c, filtered: f };
-  }, [deliveries, activeFilter]);
+  }, [deliveries, activeFilter, selectedMonth]);
 
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -154,11 +166,12 @@ export default function MyDeliveries() {
   const markDone = useMarkMyDeliveryDone({
     mutation: {
       onSuccess: () => {
+        if (activeFilter === "not_completed") setActiveFilter("planned");
         queryClient.invalidateQueries({ queryKey: getListMyDeliveriesQueryKey() });
         toast({ title: "Доставка отмечена выполненной" });
       },
       onError: (err: any) => {
-        if (err.response?.status === 404) {
+        if (isApiError(err) && err.status === 404) {
           queryClient.invalidateQueries({ queryKey: getListMyDeliveriesQueryKey() });
           toast({
             title: "Доставка больше недоступна",
@@ -166,7 +179,7 @@ export default function MyDeliveries() {
           });
           return;
         }
-        toast({ title: "Ошибка", description: err.response?.data?.error ?? err.message, variant: "destructive" });
+        toast({ title: "Ошибка", description: extractApiError(err)?.message ?? err.message, variant: "destructive" });
       }
     }
   });
@@ -176,50 +189,79 @@ export default function MyDeliveries() {
       data-testid="my-deliveries-page"
       className="mx-auto w-full min-w-0 max-w-lg overflow-x-hidden pb-12"
     >
+      {missingActsCount > 0 && (
+        <div role="status" className="mx-3 mb-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs leading-5 text-red-800" data-testid="missing-acts-notice">
+          <p className="font-semibold">У вас есть доставки без подтверждения. Вложите акт.</p>
+          <p className="capitalize">{monthLabel}</p>
+          <a
+            href="#my-deliveries-list"
+            className="inline-block py-1 font-semibold underline underline-offset-4"
+            onClick={() => {
+              setSearch("");
+              setActiveFilter("without_act");
+            }}
+          >
+            Открыть доставки без акта ({missingActsCount})
+          </a>
+        </div>
+      )}
+      {missingActsQuery.isError && (
+        <div role="status" className="mx-3 mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm">
+          Не удалось проверить доставки без акта.{" "}
+          <button type="button" className="underline" onClick={() => missingActsQuery.refetch()}>Повторить</button>
+        </div>
+      )}
       {/* Header section with date and search */}
-      <div className="bg-[#f5ecd9] px-4 py-4 rounded-b-3xl shadow-sm mb-4 space-y-4">
-        <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2 min-w-0 break-words">
-          <Calendar className="h-6 w-6 text-orange-600 shrink-0" />
-          Мои доставки {user?.name ? <span className="opacity-70 font-normal truncate">— {user.name}</span> : ""}
+      <div className="bg-[#f5ecd9] px-3 py-2 rounded-b-xl shadow-sm mb-2 space-y-2">
+        <h1 className="text-base font-bold text-slate-900 flex items-center gap-2 min-w-0">
+          <Calendar className="h-4 w-4 text-orange-600 shrink-0" />
+          <span className="shrink-0">Мои доставки</span>
+          {user?.name ? <span className="min-w-0 text-xs opacity-70 font-normal truncate" title={user.name}>— {user.name}</span> : ""}
         </h1>
 
-        <div className="flex items-center justify-between bg-white rounded-2xl shadow-sm p-1">
-          <Button variant="ghost" size="icon" className="h-12 w-12 shrink-0 rounded-xl" onClick={() => setSelectedDate(moveDay(selectedDate, -1))}>
+        <div className="flex items-center justify-between bg-white rounded-lg shadow-sm">
+          <Button variant="ghost" size="icon" aria-label="Предыдущий день" className="h-10 w-11 shrink-0 rounded-lg" onClick={() => setSelectedDate(moveDay(selectedDate, -1))}>
             <ChevronLeft className="h-6 w-6 text-slate-600" />
           </Button>
-          <div className="flex flex-col items-center">
+          <div className="flex min-w-0 items-center gap-1">
             <input
               type="date"
               value={selectedDate}
               onChange={e => e.target.value && setSelectedDate(e.target.value)}
-              className="bg-transparent border-none text-[17px] font-bold text-center outline-none w-[140px] p-0 text-slate-900"
+              aria-label="Дата доставок"
+              className="bg-transparent border-none text-base font-bold text-center outline-none w-[140px] p-0 text-slate-900"
             />
             {isToday && <span className="text-[10px] uppercase font-extrabold text-orange-600 tracking-wider">Сегодня</span>}
           </div>
-          <Button variant="ghost" size="icon" className="h-12 w-12 shrink-0 rounded-xl" onClick={() => setSelectedDate(moveDay(selectedDate, 1))}>
+          <Button variant="ghost" size="icon" aria-label="Следующий день" className="h-10 w-11 shrink-0 rounded-lg" onClick={() => setSelectedDate(moveDay(selectedDate, 1))}>
             <ChevronRight className="h-6 w-6 text-slate-600" />
           </Button>
         </div>
 
         <div className="relative">
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400" />
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <Input
             placeholder="Поиск по объекту или адресу..."
             value={search}
             onChange={e => setSearch(e.target.value)}
-            className="pl-11 h-12 text-base rounded-2xl bg-white/90 border-white focus:bg-white shadow-sm transition-colors placeholder:text-slate-400"
+            className="pl-9 h-10 text-base rounded-lg bg-white/90 border-white focus:bg-white shadow-sm transition-colors placeholder:text-slate-400"
           />
         </div>
+        {(isSearching || activeFilter === "without_act") && (
+          <p className="mt-2 text-sm text-slate-600" role="status">
+            {activeFilter === "without_act" ? `Выполненные доставки без акта за выбранный месяц: ${monthLabel}` : "Поиск по всем дням"}
+          </p>
+        )}
       </div>
 
       {/* Filters */}
-      <div className="px-4 mb-4">
-        <div className="flex flex-wrap gap-2">
+      <div className="px-3 mb-2">
+        <div className="flex flex-wrap gap-1">
           <FilterChip active={activeFilter === 'all'} onClick={() => setActiveFilter('all')}>
             Все
           </FilterChip>
           <FilterChip active={activeFilter === 'planned'} onClick={() => setActiveFilter('planned')}>
-            {isToday ? "План на сегодня" : "План"}
+            {isSearching ? "План за все дни" : isToday ? "План на сегодня" : "План"}
             <span className={cn("px-1.5 py-0.5 rounded-full text-[10px]", activeFilter === 'planned' ? "bg-white/20 text-white" : "bg-slate-100 text-slate-500")}>{counts.planned}</span>
           </FilterChip>
           <FilterChip active={activeFilter === 'not_completed'} onClick={() => setActiveFilter('not_completed')}>
@@ -234,11 +276,14 @@ export default function MyDeliveries() {
             Закрыто
             <span className={cn("px-1.5 py-0.5 rounded-full text-[10px]", activeFilter === 'closed' ? "bg-white/20 text-white" : "bg-emerald-100 text-emerald-700")}>{counts.closed}</span>
           </FilterChip>
+          <FilterChip active={activeFilter === 'without_act'} onClick={() => setActiveFilter('without_act')}>
+            Выполнено без акта
+          </FilterChip>
         </div>
       </div>
 
       {/* List */}
-      <div className="space-y-2 px-3 sm:px-4">
+      <div id="my-deliveries-list" className="space-y-2 px-3 sm:px-4">
         {isLoading ? (
           <div className="py-16 flex flex-col items-center justify-center text-slate-400">
             <Loader2 className="h-10 w-10 animate-spin mb-3 opacity-50" />
@@ -268,7 +313,11 @@ export default function MyDeliveries() {
           <div className="py-16 flex flex-col items-center justify-center text-slate-400 text-center px-4 bg-slate-50/50 rounded-3xl border border-dashed border-slate-200">
             <AlertCircle className="h-12 w-12 mb-3 opacity-20" />
             <p className="text-[17px] font-semibold text-slate-600">Нет доставок</p>
-            <p className="text-[15px] mt-1">По вашему запросу ничего не найдено на выбранную дату.</p>
+            <p className="text-[15px] mt-1">
+              {isSearching
+                ? "По вашему запросу ничего не найдено за все дни."
+                : "По вашему запросу ничего не найдено на выбранную дату."}
+            </p>
           </div>
         ) : (
           filtered.map(d => {
@@ -295,8 +344,28 @@ export default function MyDeliveries() {
                       >
                         {d.siteName}
                       </h3>
-                      {(additionalDelivery.hasAdditionalOrders ||
-                        isAdditionalDelivery(additionalDelivery)) && (
+                      {d.tradeNetworkName?.trim() && (
+                        <p
+                          data-testid={`delivery-trade-network-${d.id}`}
+                          className="mt-1 break-words text-xs font-bold text-[#800020] [overflow-wrap:anywhere]"
+                        >
+                          Торговая сеть: {d.tradeNetworkName.trim()}
+                        </p>
+                      )}
+                      {hasBadYear(d.plannedDate, d.actualDate) && (
+                        <p className="mt-1 text-xs font-bold text-destructive" data-testid={`delivery-bad-date-${d.id}`}>
+                          Проверьте дату: в записи неверный год ({(d.plannedDate ?? d.actualDate ?? "").slice(0, 4)}). Сообщите логисту.
+                        </p>
+                      )}
+                      {d.deliveryType && <p className="mt-1 text-xs font-medium text-slate-700">Тип поставки: {d.deliveryType}</p>}
+                      {isSearching && (
+                        <p className="mt-1 text-sm text-slate-600">
+                          План: {d.plannedDate
+                            ? new Date(`${d.plannedDate.slice(0, 10)}T12:00:00`).toLocaleDateString("ru-RU")
+                            : "Дата не назначена"}
+                        </p>
+                      )}
+                      {(isAdditionalDelivery(additionalDelivery) || standardDeliveryLabel(d.deliveryType)) && (
                         <div className="mt-1 flex flex-col items-start gap-1">
                           <AdditionalOrderLabel
                             delivery={additionalDelivery}
@@ -371,6 +440,11 @@ export default function MyDeliveries() {
                     )}
                   </div>
 
+                    {d.actualDate && d.workflowStatus !== "closed" && (
+                      <p className="mb-2 text-sm text-orange-700" role="status">
+                        {d.photosCount > 0 ? "Акт загружен · Ожидает проверки" : "Выполнено · Нет акта"}
+                      </p>
+                    )}
                   <div className="flex min-w-0 gap-2">
                     {!d.actualDate && (
                       <Button
@@ -407,6 +481,7 @@ export default function MyDeliveries() {
         canEdit={true}
         canDelete={false}
         canDownload
+        allowConfirmCompletion
       />
 
       <DeliveryCommentDialog

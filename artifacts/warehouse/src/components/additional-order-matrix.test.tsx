@@ -33,6 +33,14 @@ function delivery(overrides: Partial<TestDelivery>): TestDelivery {
 }
 
 describe("schedule additional-order aggregation", () => {
+  it("does not mark the primary delivery when its child is outside the displayed rows", () => {
+    const [row] = buildAdditionalOrderMatrixRows([
+      delivery({ id: "parent", hasAdditionalOrders: true }),
+    ]);
+    expect(row.hasAdditionalOrder).toBe(false);
+    expect(row.additionalOrderDeliveries).toEqual([]);
+  });
+
   it("keeps every child order instead of retaining an arbitrary parent row", () => {
     const rows = buildAdditionalOrderMatrixRows([
       delivery({ id: "parent", hasAdditionalOrders: true }),

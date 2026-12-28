@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Readable } from 'stream';
 import { File, Storage } from '@google-cloud/storage';
+import type pg from 'pg';
 
 import {
   canAccessObject,
@@ -9,6 +10,7 @@ import {
   setObjectAclPolicy,
 } from './objectAcl';
 import type { ObjectAclPolicy } from './objectAcl';
+import { withAbortableBackupFileDeletionBarrier } from './backup-file-lock';
 
 const REPLIT_SIDECAR_ENDPOINT = 'http://127.0.0.1:1106';
 
@@ -45,7 +47,15 @@ export interface PrivateUploadObject {
 }
 
 export class ObjectStorageService {
-  constructor() {}
+  constructor(private readonly backupBarrierPool?: pg.Pool) {}
+
+  private async getBackupBarrierPool(): Promise<pg.Pool> {
+    if (this.backupBarrierPool) return this.backupBarrierPool;
+    // Keep the database module lazy: object-storage unit tests and utilities
+    // that only read files must not require DATABASE_URL merely by importing
+    // this module.
+    return (await import('@workspace/db')).pool;
+  }
 
   getPublicObjectSearchPaths(): Array<string> {
     const pathsStr = process.env.PUBLIC_OBJECT_SEARCH_PATHS || '';
@@ -230,12 +240,14 @@ export class ObjectStorageService {
     objectPath: string,
     signal?: AbortSignal,
   ): Promise<boolean> {
-    try {
-      const objectFile = await this.getObjectEntityFile(objectPath, false);
-      if (signal?.aborted) {
-        throw new DOMException('Storage deletion aborted', 'AbortError');
-      }
-      await new Promise<void>((resolve, reject) => {
+    const barrierPool = await this.getBackupBarrierPool();
+    return withAbortableBackupFileDeletionBarrier(barrierPool, async () => {
+      try {
+        const objectFile = await this.getObjectEntityFile(objectPath, false);
+        if (signal?.aborted) {
+          throw new DOMException('Storage deletion aborted', 'AbortError');
+        }
+        await new Promise<void>((resolve, reject) => {
         const request = objectFile.requestStream({
           method: 'DELETE',
           uri: '',
@@ -282,22 +294,23 @@ export class ObjectStorageService {
         request.once('error', fail);
         request.once('response', respond);
         request.end();
-      });
-      return true;
-    } catch (error) {
-      if (
-        error instanceof ObjectNotFoundError ||
-        (
-          typeof error === 'object' &&
-          error !== null &&
-          'code' in error &&
-          error.code === 404
-        )
-      ) {
-        return false;
+        });
+        return true;
+      } catch (error) {
+        if (
+          error instanceof ObjectNotFoundError ||
+          (
+            typeof error === 'object' &&
+            error !== null &&
+            'code' in error &&
+            error.code === 404
+          )
+        ) {
+          return false;
+        }
+        throw error;
       }
-      throw error;
-    }
+    }, { signal });
   }
 
   normalizeObjectEntityPath(rawPath: string): string {

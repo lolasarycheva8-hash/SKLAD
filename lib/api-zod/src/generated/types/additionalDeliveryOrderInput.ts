@@ -9,12 +9,33 @@ import type { OrderItemInput } from "./orderItemInput";
 
 export interface AdditionalDeliveryOrderInput {
   /**
-   * Delivery type selected from the catalog and different from the source delivery
+   * Delivery type selected independently from the catalog
    * @minLength 1
    */
   deliveryType: string;
   note?: string | null;
-  /** @minItems 1 */
+  /**
+   * Empty only for standard service types закрытие, открывашка, отмывка
+   * @minItems 0
+   */
   items: OrderItemInput[];
   requestId: string;
+  /** @maxLength 255 */
+  sourceChat?: string | null;
+  /** @maxLength 255 */
+  sourceAuthor?: string | null;
+  /** @nullable */
+  sourceMessageAt?: Date | null;
+  /** @maxLength 255 */
+  sourceMessageId?: string | null;
+  /** @maxLength 4000 */
+  sourceText?: string | null;
+  /** Whether the MAX bot flags this order for logistician review */
+  needsConfirmation?: boolean;
+  /**
+   * Explanation shown to the logistician when review is required
+   * @maxLength 1000
+   * @nullable
+   */
+  confirmReason?: string | null;
 }

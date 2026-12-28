@@ -14,14 +14,14 @@ import {
 } from "@workspace/db";
 
 import {
-  DELIVERY_UPLOAD_CLEANUP_LOCK_NAME,
   DELIVERY_UPLOAD_CLEANUP_STATUS_LOCK_NAME,
   DELIVERY_UPLOAD_LOCK_NAMESPACE,
   DELIVERY_UPLOAD_LOCK_SEED,
 } from "../lib/delivery-upload-lock";
 import { legacyDriverSimilarityKey } from "../lib/legacy-driver-similarity";
+import { readLoadedCounter } from "./read-loaded-counter";
 
-type SmokeRole = "viewer" | "editor" | "admin" | "driver";
+type SmokeRole = "viewer" | "editor" | "manager" | "admin" | "driver";
 
 type SmokeUser = {
   clerkUserId?: string;
@@ -605,87 +605,160 @@ async function createSmokeUser(
 async function createDriverAccessFixture(
   roleDriver: CreatedSmokeUser,
   legacyDriver: CreatedSmokeUser,
+  registerSiteForCleanup: (siteId: string) => void,
 ): Promise<DriverAccessFixture> {
   return withBoundedDatabaseClient(
     "create driver access fixture",
     async (client) => {
-      const clientResult = (await client.query(
-        "SELECT id, name FROM clients ORDER BY id LIMIT 1",
-      )) as { rows: Array<{ id: string; name: string }> };
-      const clientId = clientResult.rows[0]?.id;
-      const clientName = clientResult.rows[0]?.name;
-      assert(clientId, "Driver access smoke requires an existing client");
-      assert(clientName, "Driver access smoke requires a named client");
+      // One transaction keeps a failure between the site and delivery inserts
+      // from leaving a half-built fixture behind: PostgreSQL rolls back on an
+      // explicit ROLLBACK or when the bounded client is destroyed. The site id
+      // is registered before COMMIT so the final cleanup still covers a COMMIT
+      // that succeeds after this operation has already timed out.
+      await client.query("BEGIN");
+      try {
+        const clientResult = (await client.query(
+          "SELECT id, name FROM clients ORDER BY id LIMIT 1",
+        )) as { rows: Array<{ id: string; name: string }> };
+        const clientId = clientResult.rows[0]?.id;
+        const clientName = clientResult.rows[0]?.name;
+        assert(clientId, "Driver access smoke requires an existing client");
+        assert(clientName, "Driver access smoke requires a named client");
 
-      const siteResult = (await client.query(
-        `INSERT INTO sites
-          (name, address, branch, client, client_id, manager, director, project)
-         VALUES
-          ($1, 'Smoke driver address', 'Smoke branch', $2, $3, 'Smoke manager', 'Smoke director', 'Smoke project')
-         RETURNING id`,
-        [`Smoke driver access site ${randomUUID()}`, clientName, clientId],
-      )) as { rows: Array<{ id: string }> };
-      const siteId = siteResult.rows[0]?.id;
-      assert(siteId, "Driver access smoke site insert did not return an id");
+        const siteResult = (await client.query(
+          `INSERT INTO sites
+            (name, address, branch, client, client_id, manager, director, project)
+           VALUES
+            ($1, 'Smoke driver address', 'Smoke branch', $2, $3, 'Smoke manager', 'Smoke director', 'Smoke project')
+           RETURNING id`,
+          [`Smoke driver access site ${randomUUID()}`, clientName, clientId],
+        )) as { rows: Array<{ id: string }> };
+        const siteId = siteResult.rows[0]?.id;
+        assert(siteId, "Driver access smoke site insert did not return an id");
+        registerSiteForCleanup(siteId);
 
-      const deliveryResult = (await client.query(
-        `INSERT INTO deliveries
-          (site_id, driver_user_id, planned_date, schedule_month)
-         VALUES
-          ($1, $2, '2098-01-10', '2098-01'),
-          ($1, $3, '2098-01-11', '2098-01')
-         RETURNING id, driver_user_id AS "driverUserId"`,
-        [siteId, roleDriver.appUserId, legacyDriver.appUserId],
-      )) as { rows: Array<{ id: string; driverUserId: string }> };
-      const roleDriverDeliveryId = deliveryResult.rows.find(
-        (row) => row.driverUserId === roleDriver.appUserId,
-      )?.id;
-      const legacyDriverDeliveryId = deliveryResult.rows.find(
-        (row) => row.driverUserId === legacyDriver.appUserId,
-      )?.id;
-      assert(roleDriverDeliveryId, "Role driver delivery was not created");
-      assert(legacyDriverDeliveryId, "Legacy driver delivery was not created");
+        const deliveryResult = (await client.query(
+          `INSERT INTO deliveries
+            (site_id, driver_user_id, planned_date, schedule_month)
+           VALUES
+            ($1, $2, '2098-01-10', '2098-01'),
+            ($1, $3, '2098-01-11', '2098-01')
+           RETURNING id, driver_user_id AS "driverUserId"`,
+          [siteId, roleDriver.appUserId, legacyDriver.appUserId],
+        )) as { rows: Array<{ id: string; driverUserId: string }> };
+        const roleDriverDeliveryId = deliveryResult.rows.find(
+          (row) => row.driverUserId === roleDriver.appUserId,
+        )?.id;
+        const legacyDriverDeliveryId = deliveryResult.rows.find(
+          (row) => row.driverUserId === legacyDriver.appUserId,
+        )?.id;
+        assert(roleDriverDeliveryId, "Role driver delivery was not created");
+        assert(
+          legacyDriverDeliveryId,
+          "Legacy driver delivery was not created",
+        );
 
-      return {
-        siteId,
-        roleDriverDeliveryId,
-        legacyDriverDeliveryId,
-      };
+        await client.query("COMMIT");
+        return {
+          siteId,
+          roleDriverDeliveryId,
+          legacyDriverDeliveryId,
+        };
+      } catch (error) {
+        // Best effort: if ROLLBACK itself fails, the bounded client is
+        // destroyed and PostgreSQL aborts the open transaction.
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      }
     },
   ) as Promise<DriverAccessFixture>;
 }
 
-async function cleanupDriverAccessFixture(
-  fixture: DriverAccessFixture | undefined,
-) {
-  if (!fixture) return;
+async function cleanupDriverAccessFixture(siteId: string | undefined) {
+  if (!siteId) return;
   await withBoundedDatabaseClient(
     "delete driver access fixture",
     async (client) => {
-      await client.query(
-        `DELETE FROM deliveries
-          WHERE id = ANY($1::uuid[])`,
-        [[fixture.roleDriverDeliveryId, fixture.legacyDriverDeliveryId]],
-      );
-      await client.query("DELETE FROM sites WHERE id = $1", [fixture.siteId]);
+      // Delete by site rather than by returned delivery ids: after a failed or
+      // timed-out creation the delivery ids may never have reached the script.
+      await client.query("DELETE FROM deliveries WHERE site_id = $1", [siteId]);
+      await client.query("DELETE FROM sites WHERE id = $1", [siteId]);
       const remaining = (await client.query(
-        `SELECT count(*)::int AS count
-           FROM deliveries
-          WHERE id = ANY($1::uuid[])`,
-        [[fixture.roleDriverDeliveryId, fixture.legacyDriverDeliveryId]],
-      )) as { rows: Array<{ count: number }> };
-      assert.deepEqual(remaining.rows, [{ count: 0 }]);
+        `SELECT
+           (SELECT count(*)::int FROM deliveries WHERE site_id = $1) AS deliveries,
+           (SELECT count(*)::int FROM sites WHERE id = $1) AS sites`,
+        [siteId],
+      )) as { rows: Array<{ deliveries: number; sites: number }> };
+      assert.deepEqual(remaining.rows, [{ deliveries: 0, sites: 0 }]);
     },
   );
+}
+
+type DriverScreenSnapshot = {
+  path: string;
+  heading: string;
+  navLinks: string[];
+};
+
+const DRIVER_NAV_LINKS = new Set(["link-nav-my", "link-nav-my-sites"]);
+// Office URLs a driver must never stay on; the client guard sends them back.
+const DRIVER_FORBIDDEN_PATHS = ["/", "/orders", "/deliveries", "/sites", "/users"];
+
+const MY_DELIVERIES_SCREEN_READY = `location.pathname === '/my' &&
+  document.querySelector('[data-testid="my-deliveries-page"] h1')`;
+
+async function readDriverScreen(browser: BrowserSession) {
+  return browser.evaluate<DriverScreenSnapshot>(`(() => ({
+    path: location.pathname,
+    heading:
+      document
+        .querySelector('[data-testid="my-deliveries-page"] h1 span')
+        ?.textContent?.trim() ?? "",
+    navLinks: Array.from(
+      new Set(
+        Array.from(document.querySelectorAll('[data-testid^="link-nav-"]')).map(
+          (element) => element.getAttribute("data-testid"),
+        ),
+      ),
+    ).sort(),
+  }))()`);
 }
 
 async function assertDriverRouteAccess(
   user: CreatedSmokeUser,
   ownDeliveryId: string,
   foreignDeliveryId: string,
-) {
-  await withBrowser(async (browser) => {
+  label: string,
+): Promise<DriverScreenSnapshot> {
+  return withBrowser(async (browser) => {
     await browser.signIn(user.clerkUserId);
+    let screen: DriverScreenSnapshot | undefined;
+    for (const path of DRIVER_FORBIDDEN_PATHS) {
+      await browser.navigate(`${baseUrl}${path}`);
+      await browser.waitUntil(
+        MY_DELIVERIES_SCREEN_READY,
+        `${label} redirect from ${path} to «Мои доставки»`,
+      );
+      const current = await readDriverScreen(browser);
+      assert.equal(current.path, "/my");
+      assert.equal(current.heading, "Мои доставки");
+      assert.ok(
+        current.navLinks.includes("link-nav-my"),
+        `${label} must see the «Мои доставки» navigation link`,
+      );
+      const officeLinks = current.navLinks.filter(
+        (link) => !DRIVER_NAV_LINKS.has(link),
+      );
+      assert.deepEqual(
+        officeLinks,
+        [],
+        `${label} must not see office sections on ${path}`,
+      );
+      if (screen) assert.deepEqual(current, screen);
+      screen = current;
+    }
+    assert(screen, "Driver screen snapshot was not captured");
+
     const ownDeliveries = await browser.apiJson<Array<{ id: string }>>(
       "/api/my/deliveries",
     );
@@ -706,6 +779,7 @@ async function assertDriverRouteAccess(
       await browser.apiStatus(`/api/deliveries/${foreignDeliveryId}/photos`),
       403,
     );
+    return screen;
   });
 }
 
@@ -1264,7 +1338,6 @@ async function withAutomaticCleanupStatusFixture(
   }
 
   let destroyClient = false;
-  let lockAcquired = false;
   let statusLockAcquired = false;
   let originalStatus: CleanupStatusSnapshot | null | undefined;
   try {
@@ -1278,20 +1351,10 @@ async function withAutomaticCleanupStatusFixture(
       5_000,
       "set cleanup status fixture lock timeout",
     );
-    await withTimeout(
-      client.query(
-        `SELECT pg_advisory_lock(
-           hashtextextended($1, $2)
-         )`,
-        [
-          `${DELIVERY_UPLOAD_LOCK_NAMESPACE}:${DELIVERY_UPLOAD_CLEANUP_LOCK_NAME}`,
-          DELIVERY_UPLOAD_LOCK_SEED,
-        ],
-      ),
-      7_000,
-      "acquire cleanup status fixture advisory lock",
-    );
-    lockAcquired = true;
+    // Only status persistence competes with this fixture. Waiting for the
+    // whole cleanup run also waits for remote storage I/O, which can take
+    // minutes. The status lock alone protects snapshot/write/restore while
+    // allowing cleanup to finish; its recorder writes after we release it.
     await withTimeout(
       client.query(
         `SELECT pg_advisory_lock(
@@ -1330,34 +1393,19 @@ async function withAutomaticCleanupStatusFixture(
           "restore automatic cleanup status",
         );
       }
-      if (lockAcquired) {
-        if (statusLockAcquired) {
-          await withTimeout(
-            client.query(
-              `SELECT pg_advisory_unlock(
-                 hashtextextended($1, $2)
-               )`,
-              [
-                `${DELIVERY_UPLOAD_LOCK_NAMESPACE}:${DELIVERY_UPLOAD_CLEANUP_STATUS_LOCK_NAME}`,
-                DELIVERY_UPLOAD_LOCK_SEED,
-              ],
-            ),
-            5_000,
-            "release cleanup status persistence advisory lock",
-          );
-        }
+      if (statusLockAcquired) {
         await withTimeout(
           client.query(
             `SELECT pg_advisory_unlock(
                hashtextextended($1, $2)
              )`,
             [
-              `${DELIVERY_UPLOAD_LOCK_NAMESPACE}:${DELIVERY_UPLOAD_CLEANUP_LOCK_NAME}`,
+              `${DELIVERY_UPLOAD_LOCK_NAMESPACE}:${DELIVERY_UPLOAD_CLEANUP_STATUS_LOCK_NAME}`,
               DELIVERY_UPLOAD_LOCK_SEED,
             ],
           ),
           5_000,
-          "release cleanup status fixture advisory lock",
+          "release cleanup status persistence advisory lock",
         );
       }
     } catch (cleanupError) {
@@ -1423,7 +1471,7 @@ async function main() {
   let primaryError: unknown;
   let mappingFixture: LegacyMappingFixture | undefined;
   let reviewMetadataFixture: LegacyReviewMetadataFixture | undefined;
-  let driverAccessFixture: DriverAccessFixture | undefined;
+  let driverAccessSiteId: string | undefined;
   try {
     await waitForApp();
 
@@ -1437,9 +1485,15 @@ async function main() {
     });
     console.log("✓ anonymous user is redirected to sign-in");
 
-    const viewer = await createSmokeUser("viewer", ["deliveries"]);
+    const legacyManager = await createSmokeUser("viewer", ["deliveries"]);
     await withBrowser(async (browser) => {
-      await browser.signIn(viewer.clerkUserId);
+      await browser.signIn(legacyManager.clerkUserId);
+      const currentUser = await browser.apiJson<{ role: string }>(
+        "/api/users/me",
+      );
+      assert.equal(currentUser.status, 200);
+      assert.equal(currentUser.body.role, "manager");
+      assert.equal(await browser.apiStatus("/api/deliveries"), 200);
       assert.equal(
         await browser.apiStatus("/api/audit/delivery-upload-cleanup"),
         403,
@@ -1449,27 +1503,50 @@ async function main() {
           method: "POST",
           body: {},
         }),
+        400, // Role may import now; an empty payload is still invalid.
+      );
+      assert.equal(
+        await browser.apiStatus("/api/deliveries/bulk/replace", {
+          method: "POST",
+          body: {},
+        }),
         403,
       );
       await browser.navigate(`${baseUrl}/deliveries/run`);
       await browser.waitUntil(
-        "location.pathname === '/deliveries'",
-        "legacy viewer/manager redirect away from /deliveries/run",
+        "location.pathname === '/deliveries/run' && document.querySelector('[data-testid=\"text-page-title\"]')",
+        "legacy viewer/manager delivery-run access",
       );
-      assert.equal(await browser.evaluate("location.pathname"), "/deliveries");
       assert.equal(
         await browser.apiStatus("/api/admin/legacy-driver-assignments"),
         403,
       );
     });
-    console.log("✓ viewer cannot call legacy mapping");
+    console.log(
+      "✓ legacy viewer normalizes to a manager with delivery access and remains non-admin",
+    );
 
-    const editor = await createSmokeUser("editor", ["deliveries", "sites"]);
+    const legacyLogistician = await createSmokeUser("editor", [
+      "deliveries",
+      "sites",
+    ]);
     await withBrowser(async (browser) => {
-      await browser.signIn(editor.clerkUserId);
+      await browser.signIn(legacyLogistician.clerkUserId);
+      const currentUser = await browser.apiJson<{ role: string }>(
+        "/api/users/me",
+      );
+      assert.equal(currentUser.status, 200);
+      assert.equal(currentUser.body.role, "logistician");
       assert.equal(await browser.apiStatus("/api/deliveries"), 200);
       assert.equal(
         await browser.apiStatus("/api/deliveries/bulk", {
+          method: "POST",
+          body: {},
+        }),
+        400, // Shared monthly limit is exercised by schedule-import integration tests.
+      );
+      assert.equal(
+        await browser.apiStatus("/api/deliveries/bulk/replace", {
           method: "POST",
           body: {},
         }),
@@ -1494,26 +1571,63 @@ async function main() {
       );
     });
     console.log("✓ ordinary role cannot see the legacy mapping button");
-    console.log("✓ legacy editor with deliveries access reaches delivery run");
+    console.log(
+      "✓ normalized manager and logistician have matching delivery-run access",
+    );
 
     const admin = await createSmokeUser("admin", []);
     const roleDriver = await createSmokeUser("driver", []);
     const driver = await createSmokeUser("viewer", [], { isDriver: true });
-    const ordinaryUser = await createSmokeUser("viewer", []);
-    driverAccessFixture = await createDriverAccessFixture(roleDriver, driver);
-    const activeDriverAccessFixture = driverAccessFixture;
-    await assertDriverRouteAccess(
+    const managerWithoutDeliveries = await createSmokeUser("manager", []);
+    const activeDriverAccessFixture = await createDriverAccessFixture(
+      roleDriver,
+      driver,
+      (siteId) => {
+        driverAccessSiteId = siteId;
+      },
+    );
+    const roleDriverScreen = await assertDriverRouteAccess(
       roleDriver,
       activeDriverAccessFixture.roleDriverDeliveryId,
       activeDriverAccessFixture.legacyDriverDeliveryId,
+      "role=driver",
     );
-    await assertDriverRouteAccess(
+    const legacyDriverScreen = await assertDriverRouteAccess(
       driver,
       activeDriverAccessFixture.legacyDriverDeliveryId,
       activeDriverAccessFixture.roleDriverDeliveryId,
+      "legacy isDriver=true",
+    );
+    assert.deepEqual(
+      legacyDriverScreen,
+      roleDriverScreen,
+      "role=driver and legacy isDriver=true must land on the same driver screen",
+    );
+    console.log(
+      "✓ role driver and legacy isDriver land on the same «Мои доставки» screen without office sections",
     );
     await withBrowser(async (browser) => {
-      await browser.signIn(ordinaryUser.clerkUserId);
+      await browser.signIn(managerWithoutDeliveries.clerkUserId);
+      const currentUser = await browser.apiJson<{ role: string }>(
+        "/api/users/me",
+      );
+      assert.equal(currentUser.status, 200);
+      assert.equal(currentUser.body.role, "manager");
+      assert.equal(await browser.apiStatus("/api/deliveries"), 403);
+      await browser.navigate(`${baseUrl}/deliveries/run`);
+      await browser.waitUntil(
+        "location.pathname === '/orders'",
+        "manager without deliveries redirect away from /deliveries/run",
+      );
+      await browser.navigate(`${baseUrl}/my`);
+      await browser.waitUntil(
+        "location.pathname === '/orders' && document.querySelector('[data-testid=\"text-page-title\"]')",
+        "manager without driver rights redirect away from /my",
+      );
+      const managerScreen = await readDriverScreen(browser);
+      assert.notEqual(managerScreen.path, "/my");
+      assert.equal(managerScreen.heading, "");
+      assert.equal(managerScreen.navLinks.includes("link-nav-my"), false);
       assert.equal(await browser.apiStatus("/api/my/deliveries"), 403);
       assert.equal(
         await browser.apiStatus(
@@ -1523,7 +1637,7 @@ async function main() {
       );
     });
     console.log(
-      "✓ role driver and legacy isDriver share own-route and act access while an ordinary user is denied",
+      "✓ role driver and legacy isDriver share own-route and act access while a manager without deliveries is denied and kept off «Мои доставки»",
     );
     const reviewAuthor = await createSmokeUser("admin", []);
     mappingFixture = await createLegacyMappingFixture();
@@ -1558,23 +1672,10 @@ async function main() {
            document.querySelector('[data-testid="button-open-legacy-mapping"]')`,
           "admin-only legacy mapping button",
         );
-        await browser.waitUntil(
-          `(() => {
-            const text = document.querySelector(
-              '[data-testid="button-open-legacy-mapping"]'
-            )?.textContent;
-            const count = text?.match(/\\((\\d+)\\)/)?.[1];
-            return count !== undefined && Number(count) > 0;
-          })()`,
-          "legacy assignment count to include the fixture",
+        const assignmentCountBefore = await readLoadedCounter(
+          () => browser.text("button-open-legacy-mapping"),
+          () => delay(100),
         );
-        const buttonTextBefore = await browser.text(
-          "button-open-legacy-mapping",
-        );
-        const assignmentCountBefore = Number(
-          buttonTextBefore.match(/\((\d+)\)/)?.[1],
-        );
-        assert(Number.isInteger(assignmentCountBefore));
 
         await browser.click("button-open-legacy-mapping");
         await browser.waitUntil(
@@ -1882,7 +1983,7 @@ async function main() {
         cleanupLegacyReviewMetadataFixture(reviewMetadataFixture),
         cleanupLegacyMappingFixture(mappingFixture),
         (async () => {
-          await cleanupDriverAccessFixture(driverAccessFixture);
+          await cleanupDriverAccessFixture(driverAccessSiteId);
           await cleanupOnce();
         })(),
       ]);

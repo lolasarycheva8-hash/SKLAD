@@ -1,3 +1,4 @@
+import { findBlockingInvoice } from "../lib/invoice-guards";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { and, eq, ilike, or, sql } from "drizzle-orm";
 import type { PgTransaction } from "drizzle-orm/pg-core";
@@ -8,6 +9,7 @@ import {
   db,
   deliveryTypesTable,
   deliveriesTable,
+  inventoryRecordsTable,
   normalizeClientNameWhitespace,
   sitesTable,
   siteChangeRequestsTable,
@@ -59,11 +61,12 @@ import {
   createBulkSiteImportSlowWarning,
   type BulkSiteImportLogFields,
 } from "../lib/bulk-site-import-log";
-import { recordBulkSiteImportSlowWarning } from "../lib/bulk-site-import-slow-store";
+import { recordBulkSiteImportSlowWarningAndDeliverSignal } from "../lib/bulk-site-import-slow-store";
 import {
   hasLinkedOrderForDifferentClient,
   SITE_CLIENT_ORDER_MISMATCH_ERROR,
 } from "../lib/site-client-order-invariant";
+import { isLogisticianRole } from "../lib/user-roles";
 
 const router: IRouter = Router();
 router.use("/sites", requireSectionAccess("sites"));
@@ -167,6 +170,19 @@ function isClosedToday(row: typeof sitesTable.$inferSelect): boolean {
   return row.closedFrom !== null;
 }
 
+const STORE_CODE_CONFLICT_ERROR = "Код магазина уже используется другим объектом";
+
+// Empty or whitespace-only codes mean "no code"; the unique index then
+// ignores them because PostgreSQL treats NULLs as distinct.
+export function normalizeStoreCode(
+  value: string | null | undefined,
+): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
 function toSiteDto(
   row: typeof sitesTable.$inferSelect,
   driver = "Не назначен",
@@ -182,11 +198,13 @@ function toSiteDto(
     clientId: row.clientId,
     manager: row.manager,
     managerContact: row.managerContact,
+    storeCode: row.storeCode,
     director: row.director,
     project: row.project,
     driverUserId: row.driverUserId,
     driver,
     deliveryType: row.deliveryType,
+    serviceMode: row.serviceMode ?? (/^доп[.\s]*заказ/i.test(row.deliveryType.trim()) ? "additional_only" : "monthly"),
     features: row.features,
     closedFrom: row.closedFrom,
     reopenDate: row.reopenDate,
@@ -274,6 +292,7 @@ const CHANGEABLE_SITE_KEYS = [
   "project",
   "driverUserId",
   "deliveryType",
+  "serviceMode",
 ] as const;
 
 function siteChangedSinceProposal(
@@ -481,6 +500,10 @@ router.post("/sites", requirePermission("sites"), async (req, res): Promise<void
     return;
   }
 
+  if (!(parsed.data.deliveryType ?? "").trim()) {
+    res.status(400).json({ error: "Выберите тип поставки объекта" });
+    return;
+  }
   const unknownTypes = await findUnknownDeliveryTypes([
     parsed.data.deliveryType ?? "",
   ]);
@@ -524,16 +547,22 @@ router.post("/sites", requirePermission("sites"), async (req, res): Promise<void
           clientId: resolvedClient.client.id,
           manager: parsed.data.manager,
           managerContact: parsed.data.managerContact ?? "",
+          storeCode: normalizeStoreCode(parsed.data.storeCode) ?? null,
           director: parsed.data.director,
           project: parsed.data.project,
           driverUserId: parsed.data.driverUserId ?? null,
           deliveryType: (parsed.data.deliveryType ?? "").trim(),
+          serviceMode: parsed.data.serviceMode ?? null,
           features: (parsed.data.features ?? "").trim(),
         })
         .returning();
       return { site };
     });
   } catch (error) {
+    if (hasPostgresConstraint(error, "sites_store_code_unique")) {
+      res.status(409).json({ error: STORE_CODE_CONFLICT_ERROR });
+      return;
+    }
     if (
       hasPostgresConstraint(
         error,
@@ -578,6 +607,19 @@ router.post("/sites/bulk", requireAdmin, async (req, res): Promise<void> => {
     if (new Set(explicitIds).size !== explicitIds.length) {
       validationDurationMs = elapsedMilliseconds(validationStartedAt);
       res.status(400).json({ error: "ID объекта повторяется в файле" });
+      return;
+    }
+    const fileStoreCodes = parsed.data.items
+      .map((item) => normalizeStoreCode(item.storeCode))
+      .filter((code): code is string => typeof code === "string");
+    const repeatedStoreCode = fileStoreCodes.find(
+      (code, index) => fileStoreCodes.indexOf(code) !== index,
+    );
+    if (repeatedStoreCode) {
+      validationDurationMs = elapsedMilliseconds(validationStartedAt);
+      res
+        .status(400)
+        .json({ error: `Код магазина «${repeatedStoreCode}» повторяется в файле` });
       return;
     }
 
@@ -746,9 +788,32 @@ router.post("/sites/bulk", requireAdmin, async (req, res): Promise<void> => {
           }
         }
 
+        // Пустая ячейка не стирает уже заданный тип; без типа объект не сохраняется.
+        const resultingDeliveryType = (
+          item: (typeof parsed.data.items)[number],
+        ) =>
+          (item.deliveryType ?? "").trim() ||
+          ((item.id ? existingSitesById.get(item.id) : existingSitesByName.get(item.name))
+            ?.deliveryType ?? "").trim();
+        // Строки без типа пропускаются, остальные загружаются. Ответ содержит
+        // только записанные объекты: по нему интерфейс называет пропущенные.
+        const untyped = resolvedItems
+          .filter(({ item }) => !resultingDeliveryType(item))
+          .map(({ item }) => item.name);
+        const acceptedItems = resolvedItems
+          .filter(({ item }) => resultingDeliveryType(item))
+          .map((row, index) => ({ ...row, index }));
+        if (!acceptedItems.length) {
+          return {
+            error: `Не указан тип поставки у объектов (${untyped.length}): ${untyped.slice(0, 10).join(", ")}${untyped.length > 10 ? "…" : ""}. Заполните колонку «Тип поставки».`,
+            status: 400 as const,
+          };
+        }
+
         const sitesByInputIndex: Array<
           typeof sitesTable.$inferSelect | undefined
-        > = new Array(resolvedItems.length);
+        > = new Array(acceptedItems.length);
+
         const valuesFor = (
           item: (typeof parsed.data.items)[number],
           client: { id: string; name: string },
@@ -761,14 +826,19 @@ router.post("/sites/bulk", requireAdmin, async (req, res): Promise<void> => {
           clientId: client.id,
           manager: item.manager,
           managerContact: item.managerContact ?? "",
+          storeCode:
+            item.storeCode !== undefined
+              ? normalizeStoreCode(item.storeCode) ?? null
+              : ((item.id ? existingSitesById.get(item.id) : existingSitesByName.get(item.name))?.storeCode ?? null),
           director: item.director,
           project: item.project,
           driverUserId: item.driverUserId ?? null,
-          deliveryType: (item.deliveryType ?? "").trim(),
+          deliveryType: resultingDeliveryType(item),
+          serviceMode: item.serviceMode ?? (item.id ? existingSitesById.get(item.id) : existingSitesByName.get(item.name))?.serviceMode ?? null,
           features: (item.features ?? "").trim(),
         });
 
-        for (const { index, item, client } of resolvedItems) {
+        for (const { index, item, client } of acceptedItems) {
           if (!item.id) continue;
           writeBatchCount += 1;
           const [site] = await tx
@@ -782,7 +852,7 @@ router.post("/sites/bulk", requireAdmin, async (req, res): Promise<void> => {
           sitesByInputIndex[index] = site;
         }
 
-        const nameUpserts = resolvedItems.filter(({ item }) => !item.id);
+        const nameUpserts = acceptedItems.filter(({ item }) => !item.id);
         for (const batch of splitBulkSiteWriteBatches(nameUpserts)) {
           writeBatchCount += 1;
           const values = batch.map(({ item, client }) =>
@@ -801,10 +871,12 @@ router.post("/sites/bulk", requireAdmin, async (req, res): Promise<void> => {
                 clientId: sql`excluded.client_id`,
                 manager: sql`excluded.manager`,
                 managerContact: sql`excluded.manager_contact`,
+                storeCode: sql`excluded.store_code`,
                 director: sql`excluded.director`,
                 project: sql`excluded.project`,
                 driverUserId: sql`excluded.driver_user_id`,
                 deliveryType: sql`excluded.delivery_type`,
+                serviceMode: sql`coalesce(excluded.service_mode, sites.service_mode)`,
                 features: sql`excluded.features`,
               },
             })
@@ -863,6 +935,10 @@ router.post("/sites/bulk", requireAdmin, async (req, res): Promise<void> => {
         });
         return;
       }
+      if (hasPostgresConstraint(error, "sites_store_code_unique")) {
+        res.status(409).json({ error: STORE_CODE_CONFLICT_ERROR });
+        return;
+      }
       if (hasPostgresCode(error, "23505")) {
         res.status(409).json({
           error: "Объект с таким названием уже существует",
@@ -884,22 +960,7 @@ router.post("/sites/bulk", requireAdmin, async (req, res): Promise<void> => {
     ]) {
       if (warning) {
         req.log.warn(warning, "Bulk site import phase exceeded slow threshold");
-        try {
-          const signal = await recordBulkSiteImportSlowWarning(warning);
-          if (signal) {
-            req.log.error(
-              signal,
-              "Bulk site import phase repeatedly exceeded slow threshold",
-            );
-          }
-        } catch {
-          // Diagnostic persistence must not replace an import's result/error.
-          // Do not log SQL errors: their bindings may contain sensitive values.
-          req.log.error(
-            { phase: warning.phase },
-            "Failed to persist bulk site import slow warning",
-          );
-        }
+        await recordBulkSiteImportSlowWarningAndDeliverSignal(warning, req.log);
       }
     }
     const fields: BulkSiteImportLogFields = {
@@ -945,7 +1006,8 @@ router.post(
   async (req, res): Promise<void> => {
     const user = req.appUser;
     if (
-      user?.role !== "logistician" ||
+      !user ||
+      !isLogisticianRole(user.role) ||
       !user.editableSections.includes("sites")
     ) {
       res.status(403).json({ error: "Создавать предложения может только логист" });
@@ -1309,7 +1371,7 @@ router.patch("/sites/:id/features", async (req, res): Promise<void> => {
     !user ||
     (user.role !== "admin" &&
       !(
-        user.role === "logistician" &&
+        isLogisticianRole(user.role) &&
         user.editableSections.includes("sites")
       ))
   ) {
@@ -1375,10 +1437,12 @@ router.patch("/sites/:id", requirePermission("sites"), async (req, res): Promise
   if (parsed.data.customer !== undefined) updateValues.customer = parsed.data.customer.trim();
   if (parsed.data.manager !== undefined) updateValues.manager = parsed.data.manager;
   if (parsed.data.managerContact !== undefined) updateValues.managerContact = parsed.data.managerContact;
+  if (parsed.data.storeCode !== undefined) updateValues.storeCode = normalizeStoreCode(parsed.data.storeCode) ?? null;
   if (parsed.data.director !== undefined) updateValues.director = parsed.data.director;
   if (parsed.data.project !== undefined) updateValues.project = parsed.data.project;
   if (parsed.data.driverUserId !== undefined) updateValues.driverUserId = parsed.data.driverUserId;
   if (parsed.data.deliveryType !== undefined) updateValues.deliveryType = parsed.data.deliveryType.trim();
+  if (parsed.data.serviceMode !== undefined) updateValues.serviceMode = parsed.data.serviceMode;
   if (parsed.data.features !== undefined) updateValues.features = parsed.data.features.trim();
 
   let outcome;
@@ -1434,6 +1498,10 @@ router.patch("/sites/:id", requirePermission("sites"), async (req, res): Promise
       return { status: 200 as const, site };
     });
   } catch (error) {
+    if (hasPostgresConstraint(error, "sites_store_code_unique")) {
+      res.status(409).json({ error: STORE_CODE_CONFLICT_ERROR });
+      return;
+    }
     if (
       hasPostgresConstraint(
         error,
@@ -1468,9 +1536,11 @@ router.post("/sites/:id/close", async (req, res): Promise<void> => {
   }
   const user = req.appUser;
   const canRequestClosure =
-    user?.role === "logistician" && user.editableSections.includes("sites");
+    !!user &&
+    isLogisticianRole(user.role) &&
+    user.editableSections.includes("sites");
   const canCloseDirectly = user?.role === "admin";
-  if (!canRequestClosure && !canCloseDirectly) {
+  if (!user || (!canRequestClosure && !canCloseDirectly)) {
     res.status(403).json({
       error: "Недостаточно прав для вывода объекта из обслуживания",
     });
@@ -1693,7 +1763,9 @@ router.delete("/sites/:id", requireAdmin, async (req, res): Promise<void> => {
           eq(siteChangeRequestsTable.status, "pending"),
         ),
       );
-    if (pendingRequest) return { status: 409 as const };
+    if (pendingRequest) return { status: 409 as const, reason: "pending" as const };
+    const invoice = await findBlockingInvoice(tx, params.data.id);
+    if (invoice) return { status: 423 as const, invoice };
     const [delivery] = await tx
       .select({ id: deliveriesTable.id })
       .from(deliveriesTable)
@@ -1701,6 +1773,14 @@ router.delete("/sites/:id", requireAdmin, async (req, res): Promise<void> => {
       .for("update")
       .limit(1);
     if (delivery) return { status: 410 as const };
+    const [inventoryRecord] = await tx
+      .select({ id: inventoryRecordsTable.id })
+      .from(inventoryRecordsTable)
+      .where(eq(inventoryRecordsTable.siteId, params.data.id))
+      .limit(1);
+    if (inventoryRecord) {
+      return { status: 409 as const, reason: "inventory" as const };
+    }
     const [site] = await tx
       .delete(sitesTable)
       .where(eq(sitesTable.id, params.data.id))
@@ -1710,12 +1790,20 @@ router.delete("/sites/:id", requireAdmin, async (req, res): Promise<void> => {
   if (outcome.status === 409) {
     res.status(409).json({
       error:
-        "Сначала примите или отклоните ожидающие предложения по этому объекту",
+        outcome.reason === "inventory"
+          ? "Нельзя удалить объект: к нему привязан инвентарь. Сначала отвяжите инвентарь или назначьте ему другой объект"
+          : "Сначала примите или отклоните ожидающие предложения по этому объекту",
     });
     return;
   }
   if (outcome.status === 404) {
     res.status(404).json({ error: "Site not found" });
+    return;
+  }
+  if (outcome.status === 423) {
+    res.status(409).json({
+      error: `Объект входит в заявку №${outcome.invoice}, удалить нельзя, можно закрыть объект`,
+    });
     return;
   }
   if (outcome.status === 410) {

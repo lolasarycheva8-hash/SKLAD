@@ -17,7 +17,7 @@ export function getImportDriverOptions(
     if (name) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
   }
 
-  return drivers.map((driver) => {
+  const options = drivers.map((driver) => {
     const name = driver.name?.trim() ?? "";
     const label =
       name && nameCounts.get(normalize(name)) === 1
@@ -27,6 +27,14 @@ export function getImportDriverOptions(
           : driver.email;
     return { ...driver, label };
   });
+  const counts = new Map<string, number>();
+  for (const option of options) counts.set(normalize(option.label), (counts.get(normalize(option.label)) ?? 0) + 1);
+  return options.map((option) => ({
+    ...option,
+    label: (counts.get(normalize(option.label)) ?? 0) > 1
+      ? `${option.label} (ID: ${option.id})`
+      : option.label,
+  }));
 }
 
 export function resolveImportDriver(
@@ -36,10 +44,21 @@ export function resolveImportDriver(
 ): ImportDriver | null {
   const name = normalize(nameValue);
   const email = normalize(legacyEmailValue);
-  const optionMatches = getImportDriverOptions(drivers).filter(
-    (driver) => normalize(driver.label) === name,
-  );
-  if (optionMatches.length === 1) return optionMatches[0];
+  // A legacy email column is authoritative, even when a displayed name matches
+  // another user; new templates use only the unique dropdown label.
+  if (!email) {
+    const optionMatches = getImportDriverOptions(drivers).filter(
+      (driver) => normalize(driver.label) === name,
+    );
+    const legacyMatches = drivers.filter((driver) => normalize(driver.name ?? "") === name);
+    if (optionMatches.length === 1 && legacyMatches.length === 1 && optionMatches[0].id !== legacyMatches[0].id) {
+      throw new Error(`Водитель «${nameValue.trim()}» найден неоднозначно. Выберите точный вариант из выпадающего списка нового шаблона.`);
+    }
+    if (optionMatches.length === 1) return optionMatches[0];
+    if (optionMatches.length > 1) {
+      throw new Error(`Водитель «${nameValue.trim()}» найден неоднозначно. Выберите точный вариант из выпадающего списка нового шаблона.`);
+    }
+  }
 
   const matches = email
     ? drivers.filter((driver) => normalize(driver.email) === email)

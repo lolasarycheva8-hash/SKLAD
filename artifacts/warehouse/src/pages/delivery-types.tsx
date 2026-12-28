@@ -1,3 +1,4 @@
+import { extractApiError } from "@workspace/api-client-react";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -39,7 +40,7 @@ export default function DeliveryTypes() {
     toast({
       title: "Ошибка",
       description:
-        error?.data?.error ?? error?.response?.data?.error ?? error.message,
+        extractApiError(error)?.message ?? error.message,
       variant: "destructive",
     });
 

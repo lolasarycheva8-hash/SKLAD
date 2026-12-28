@@ -9,6 +9,14 @@ export type DriverDeliveryCategory = "not_completed" | "done" | "closed";
 
 export type DeliveryImportMode = "replace" | "add";
 
+export function isDeliveryAwaitingApproval(delivery: {
+  photosCount: number;
+  workflowStatus: string;
+  archivedAt?: string | null;
+}): boolean {
+  return !delivery.archivedAt && delivery.photosCount > 0 && delivery.workflowStatus !== "closed";
+}
+
 export type DeliveryImportItem = {
   siteId: string;
   driverUserId: string | null;
@@ -54,6 +62,24 @@ type DeliveryImportSite = {
   driverUserId: string | null;
 };
 
+function normalizedSiteName(value: string): string {
+  return value.trim().toLocaleLowerCase("ru");
+}
+
+export function getDeliverySiteOptions(sites: readonly DeliveryImportSite[]): Array<DeliveryImportSite & { label: string }> {
+  const counts = new Map<string, number>();
+  for (const site of sites) {
+    const name = normalizedSiteName(site.name);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return sites.map((site) => ({
+    ...site,
+    label: (counts.get(normalizedSiteName(site.name)) ?? 0) > 1
+      ? `${site.name.trim()} (ID: ${site.id})`
+      : site.name.trim(),
+  }));
+}
+
 export function formatMonthLabel(value: string): string {
   const [year, monthNumber] = value.split("-").map(Number);
   if (!year || !monthNumber) return value;
@@ -70,9 +96,15 @@ export function buildDeliveryImportReview(
   sites: readonly DeliveryImportSite[],
   drivers: ImportDriver[],
 ): DeliveryImportReview {
-  const siteByName = new Map(
-    sites.map((site) => [site.name.trim().toLowerCase(), site]),
-  );
+  const siteOptions = getDeliverySiteOptions(sites);
+  const byLabel = new Map<string, typeof siteOptions>();
+  const byName = new Map<string, DeliveryImportSite[]>();
+  for (const option of siteOptions) {
+    const label = normalizedSiteName(option.label);
+    byLabel.set(label, [...(byLabel.get(label) ?? []), option]);
+    const name = normalizedSiteName(option.name);
+    byName.set(name, [...(byName.get(name) ?? []), option]);
+  }
   const items: DeliveryImportItem[] = [];
   const skippedRows: SkippedImportRow[] = [];
   const firstRowByDeliveryKey = new Map<string, number>();
@@ -80,7 +112,13 @@ export function buildDeliveryImportReview(
   for (const [index, row] of rows.entries()) {
     const rowNumber = index + 2;
     const siteName = str(row["Объект"]);
-    const site = siteByName.get(siteName.toLowerCase());
+    const matchingOptions = byLabel.get(normalizedSiteName(siteName)) ?? [];
+    const legacyMatches = byName.get(normalizedSiteName(siteName)) ?? [];
+    if (matchingOptions.length > 1 || legacyMatches.length > 1 ||
+      (matchingOptions.length === 1 && legacyMatches.length === 1 && matchingOptions[0].id !== legacyMatches[0].id)) {
+      throw new Error(`Объект «${siteName}» найден неоднозначно. Выберите точный вариант из выпадающего списка нового шаблона.`);
+    }
+    const site = matchingOptions[0] ?? legacyMatches[0];
     if (!site) {
       skippedRows.push({
         rowNumber,
@@ -137,6 +175,9 @@ export function buildDeliveryImportReview(
       throw new Error(
         `Для объекта «${site.name}» не указан водитель из справочника пользователей-водителей`,
       );
+    }
+    if (!drivers.some((driver) => driver.id === driverUserId)) {
+      throw new Error(`Водитель по умолчанию объекта «${site.name}» не найден среди пользователей-водителей`);
     }
     items.push({
       siteId: site.id,

@@ -248,6 +248,7 @@ describe("Clients delete conflict", () => {
 
   it("показывает 409, переходит к объектам и не переносит конфликт на другого клиента", async () => {
     mocks.deleteRequest.mockRejectedValueOnce({
+      name: "ApiError",
       status: 409,
       message: "HTTP 409 Conflict",
       data: {

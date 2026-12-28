@@ -1,3 +1,4 @@
+import { findBlockingInvoice } from "../lib/invoice-guards";
 import { Router, type IRouter } from "express";
 import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { clerkClient } from "@clerk/express";
@@ -37,6 +38,7 @@ import {
 } from "@workspace/api-zod";
 import { requireAdmin, requireAnySectionAccess } from "../middlewares/requirePermission";
 import { toAppUserDto } from "../lib/app-user-dto";
+import { isLogisticianRole } from "../lib/user-roles";
 
 const router: IRouter = Router();
 export const publicUsersRouter: IRouter = Router();
@@ -217,7 +219,7 @@ router.patch("/users/:id", requireAdmin, async (req, res): Promise<void> => {
             : {}),
           role: body.data.role,
           editableSections:
-            body.data.role === "logistician" || body.data.role === "manager"
+            isLogisticianRole(body.data.role)
               ? body.data.editableSections
               : [],
           updatedAt: new Date(),
@@ -481,7 +483,7 @@ router.post("/users/create", requireAdmin, async (req, res): Promise<void> => {
           name,
           role: parsed.data.role,
           editableSections:
-            parsed.data.role === "logistician" || parsed.data.role === "manager"
+            isLogisticianRole(parsed.data.role)
               ? parsed.data.editableSections
               : [],
           isDriver: parsed.data.role === "driver",
@@ -511,6 +513,13 @@ router.post("/users/create", requireAdmin, async (req, res): Promise<void> => {
 
 router.post("/admin/clear-data", requireAdmin, async (req, res): Promise<void> => {
   try {
+    const invoice = await findBlockingInvoice(db);
+    if (invoice) {
+      res.status(409).json({
+        error: `Доставки входят в заявку №${invoice}, удалить нельзя, можно убрать доставки в архив`,
+      });
+      return;
+    }
     await db.transaction(async (tx) => {
       // Children first to satisfy FK constraints.
       await tx.delete(shipmentItemsTable);

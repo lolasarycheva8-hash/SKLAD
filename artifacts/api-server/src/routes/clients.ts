@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import { and, count, eq, ilike, ne, or, sql } from "drizzle-orm";
 import {
   canonicalClientNameSql,
+  clientNamePolicyError,
   clientsTable,
   db,
   normalizeClientNameWhitespace,
@@ -107,6 +108,11 @@ router.post("/clients", canEditClients, async (req, res): Promise<void> => {
     return;
   }
 
+  const policyError = clientNamePolicyError(parsed.data.name);
+  if (policyError) {
+    res.status(400).json({ error: policyError });
+    return;
+  }
   const name = normalizeClientNameWhitespace(parsed.data.name);
   if (!name) {
     res.status(400).json({ error: "Название клиента не может быть пустым" });
@@ -172,6 +178,11 @@ router.patch(
 
     const updateValues: { name?: string; contact?: string | null } = {};
     if (parsed.data.name !== undefined) {
+      const policyError = clientNamePolicyError(parsed.data.name);
+      if (policyError) {
+        res.status(400).json({ error: policyError });
+        return;
+      }
       const name = normalizeClientNameWhitespace(parsed.data.name);
       if (!name) {
         res
@@ -221,9 +232,21 @@ router.patch(
             )
             .limit(1);
           if (ambiguousOldName) {
-            throw new ClientNameConflictError(
-              "Нельзя переименовать клиента: несколько клиентов имеют одинаковое текущее название",
-            );
+            const [unlinkedLegacySite] = await tx
+              .select({ id: sitesTable.id })
+              .from(sitesTable)
+              .where(
+                and(
+                  sql`${sitesTable.clientId} is null`,
+                  sql`${canonicalClientNameSql(sitesTable.client)} = ${canonicalClientNameSql(existingClient.name)}`,
+                ),
+              )
+              .limit(1);
+            if (unlinkedLegacySite) {
+              throw new ClientNameConflictError(
+                "Нельзя переименовать клиента: несколько клиентов имеют одинаковое текущее название",
+              );
+            }
           }
 
           const [conflictingNewName] = await tx

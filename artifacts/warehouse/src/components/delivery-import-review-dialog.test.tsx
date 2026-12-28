@@ -88,6 +88,26 @@ const review = buildDeliveryImportReview(
 describe("DeliveryImportReviewDialog", () => {
   afterEach(cleanup);
 
+  it("передаёт только уникальные отсутствующие названия в порядке отчёта", () => {
+    const onAddMissingSites = vi.fn();
+    render(
+      <DeliveryImportReviewDialog
+        review={{
+          items: [],
+          skippedRows: [" Первый ", "первый", "Второй", "Первый"].map((siteName, index) => ({
+            rowNumber: index + 2, siteName, reasonCode: "missing_site", reason: "Нет объекта",
+          })),
+        }}
+        mode="add"
+        onCancel={vi.fn()}
+        onConfirm={vi.fn()}
+        onAddMissingSites={onAddMissingSites}
+      />,
+    );
+    screen.getByTestId("button-add-missing-delivery-sites").click();
+    expect(onAddMissingSites).toHaveBeenCalledWith(["Первый", "Второй"]);
+  });
+
   it("показывает все причины вместе и блокирует загрузку до добавления отсутствующих объектов", async () => {
     const onCancel = vi.fn();
     const onAddMissingSites = vi.fn();

@@ -209,6 +209,16 @@ test("логист с правом на объекты напрямую изме
   const directResponse = await request(`/sites/${siteId}`, "PATCH", directBody);
   assert.equal(directResponse.status, 200);
   const direct = (await directResponse.json()) as Record<string, unknown>;
+  const modeResponse = await request(`/sites/${siteId}`, "PATCH", {
+    clientId: alternateClientId,
+    serviceMode: "additional_only",
+  });
+  assert.equal(modeResponse.status, 200);
+  const modeSite = await modeResponse.json() as Record<string, unknown>;
+  assert.equal(modeSite.serviceMode, "additional_only");
+  assert.equal(modeSite.deliveryType, deliveryType, "формат обслуживания не меняет исторический тип");
+  const [persistedMode] = await db.select().from(sitesTable).where(eq(sitesTable.id, siteId));
+  assert.equal(persistedMode.serviceMode, "additional_only");
   assert.deepEqual(
     {
       name: direct.name,
@@ -304,7 +314,7 @@ test("логист с правом на объекты напрямую изме
 
   for (const deniedActor of [
     { ...logistician, editableSections: [] },
-    { ...logistician, role: "manager" as const },
+    { ...logistician, role: "manager" as const, editableSections: [] },
     { ...logistician, role: "driver" as const },
   ]) {
     actor = deniedActor;
@@ -350,6 +360,7 @@ test("логист с правом на объекты напрямую изме
     manager: "Менеджер объекта логиста",
     director: "Руководитель объекта логиста",
     project: "Проект объекта логиста",
+    deliveryType,
   });
   assert.equal(createdSiteResponse.status, 201);
   const createdSite = (await createdSiteResponse.json()) as { id: string };
@@ -362,6 +373,12 @@ test("логист с правом на объекты напрямую изме
   assert.equal((await request(`/sites/${siteId}/reopen`, "POST")).status, 403);
   assert.equal((await request(`/sites/${siteId}`, "DELETE")).status, 403);
 
+  actor = { ...logistician, role: "manager" };
+  const managerDirectEdit = await request(`/sites/${siteId}`, "PATCH", {
+    clientId: alternateClientId,
+    branch: "Прямая правка руководителя",
+  });
+  assert.equal(managerDirectEdit.status, 200);
   const createdResponse = await request(
     `/sites/${siteId}/change-requests`,
     "POST",
@@ -372,7 +389,7 @@ test("логист с правом на объекты напрямую изме
   assert.equal(
     (await db.select().from(sitesTable).where(eq(sitesTable.id, siteId)))[0]
       .branch,
-    "Новый куст",
+    "Прямая правка руководителя",
   );
   assert.equal(
     (await request(`/site-change-requests/${created.id}/approve`, "POST"))
@@ -571,7 +588,7 @@ test("закрытие логиста ждёт администратора, б�
     200,
   );
 
-  actor = logistician;
+  actor = { ...logistician, role: "manager" };
   const closureResponse = await request(
     `/sites/${closureSite.id}/close`,
     "POST",

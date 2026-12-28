@@ -21,8 +21,16 @@ const TRUSTED_STORAGE_EXPORTS = new Set([
 export function createStorageLogImportResolver(
   sourceFile: ts.SourceFile,
   initializersByName: Map<string, ts.Expression[]>,
+  getSymbol: (expression: ts.Identifier) => ts.Symbol | undefined,
+  isReassigned: (symbol: ts.Symbol) => boolean,
 ) {
-  const imports = new Map<string, ImportedBinding>();
+  const imports = new Map<ts.Symbol, ImportedBinding>();
+  const importedNames = new Set<string>();
+  function addImport(name: ts.Identifier, binding: ImportedBinding): void {
+    const symbol = getSymbol(name);
+    if (symbol) imports.set(symbol, binding);
+    importedNames.add(name.text);
+  }
   for (const statement of sourceFile.statements) {
     if (
       !ts.isImportDeclaration(statement) ||
@@ -34,14 +42,14 @@ export function createStorageLogImportResolver(
     const moduleName = statement.moduleSpecifier.text;
     const clause = statement.importClause;
     if (clause.name) {
-      imports.set(clause.name.text, { moduleName, exportName: "default" });
+      addImport(clause.name, { moduleName, exportName: "default" });
     }
     if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) {
-      imports.set(clause.namedBindings.name.text, { moduleName, exportName: "*" });
+      addImport(clause.namedBindings.name, { moduleName, exportName: "*" });
     } else if (clause.namedBindings) {
       for (const specifier of clause.namedBindings.elements) {
         if (specifier.isTypeOnly) continue;
-        imports.set(specifier.name.text, {
+        addImport(specifier.name, {
           moduleName,
           exportName: (specifier.propertyName ?? specifier.name).text,
         });
@@ -55,6 +63,23 @@ export function createStorageLogImportResolver(
   ): ImportedBinding | undefined {
     if (seen.has(expression)) return undefined;
     const nextSeen = new Set([...seen, expression]);
+    if (ts.isIdentifier(expression)) {
+      const symbol = getSymbol(expression);
+      const imported = symbol && imports.get(symbol);
+      if (imported) return imported;
+      const declaration = symbol?.valueDeclaration;
+      // Parameters are supplied by callers, not by a same-named import or a
+      // default initializer. A shadowing variable must use its own initializer.
+      if (declaration && ts.isParameter(declaration)) return undefined;
+      if (importedNames.has(expression.text)) {
+        const origin = declaration && ts.isVariableDeclaration(declaration) && declaration.initializer
+          ? resolve(declaration.initializer, nextSeen)
+          : undefined;
+        return origin && symbol && isReassigned(symbol)
+          ? { ...origin, exportName: "<unknown>" }
+          : origin;
+      }
+    }
     const value = resolveStorageLogValue(expression, initializersByName);
     if (value !== expression) return resolve(value, nextSeen);
     if (
@@ -66,8 +91,6 @@ export function createStorageLogImportResolver(
     ) return resolve(expression.expression, nextSeen);
 
     if (ts.isIdentifier(expression)) {
-      const imported = imports.get(expression.text);
-      if (imported) return imported;
       // Multiple initializers/assignments cannot be resolved to one value,
       // but any imported source is enough to withhold trust.
       for (const initializer of initializersByName.get(expression.text) ?? []) {

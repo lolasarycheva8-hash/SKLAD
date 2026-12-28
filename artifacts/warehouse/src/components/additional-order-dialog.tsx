@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useToast } from "@/hooks/use-toast";
+import { standardDeliveryLabel } from "@/components/additional-order-display";
 import {
   EMPTY_ORDER_FORM_ITEM,
   OrderFormFields,
@@ -79,6 +80,7 @@ export function AdditionalOrderDialog({
   ]);
   const [note, setNote] = useState("");
   const [deliveryType, setDeliveryType] = useState("");
+  const standardService = Boolean(standardDeliveryLabel(deliveryType));
   const [step, setStep] = useState<"type" | "order">("type");
   const [requestId, setRequestId] = useState(() => newRequestId());
   const [initializedSourceId, setInitializedSourceId] = useState<string | null>(
@@ -141,13 +143,6 @@ export function AdditionalOrderDialog({
 
   function handleTypeContinue() {
     if (!deliveryType) return;
-    if (sourceDeliveryType && deliveryType === sourceDeliveryType) {
-      toast({
-        title: "Выберите другой тип поставки",
-        variant: "destructive",
-      });
-      return;
-    }
     setStep("order");
   }
 
@@ -155,7 +150,7 @@ export function AdditionalOrderDialog({
     event.preventDefault();
     if (isPending) return;
 
-    if (items.some((item) =>
+    if (!standardService && items.some((item) =>
       !item.productId || !Number.isFinite(Number(item.quantity)) ||
       Number(item.quantity) <= 0
     )) {
@@ -167,14 +162,14 @@ export function AdditionalOrderDialog({
       return;
     }
 
-    const requestItems = items
+    const requestItems = (standardService ? [] : items)
       .filter((item) => item.productId && Number(item.quantity) > 0)
       .map((item) => ({
         productId: item.productId,
         quantity: Number(item.quantity),
         price: Number(item.price) || 0,
       }));
-    if (requestItems.length === 0) {
+    if (!standardService && requestItems.length === 0) {
       toast({
         title: "Добавьте хотя бы одну позицию",
         variant: "destructive",
@@ -184,13 +179,6 @@ export function AdditionalOrderDialog({
     if (!deliveryType) {
       toast({
         title: "Выберите тип поставки",
-        variant: "destructive",
-      });
-      return;
-    }
-    if (sourceDeliveryType && deliveryType === sourceDeliveryType) {
-      toast({
-        title: "Выберите другой тип поставки",
         variant: "destructive",
       });
       return;
@@ -238,7 +226,7 @@ export function AdditionalOrderDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>Новый заказ — ДОП.ЗАКАЗ</DialogTitle>
+          <DialogTitle>{standardService ? `Новая доставка — ${standardDeliveryLabel(deliveryType)}` : "Новый заказ — ДОП.ЗАКАЗ"}</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           {step === "type" ? (
@@ -282,8 +270,7 @@ export function AdditionalOrderDialog({
                 </Select>
                 {sourceDeliveryType && (
                   <p className="text-xs text-muted-foreground">
-                    Исходный тип: {sourceDeliveryType}. Выберите другой тип из
-                    справочника.
+                    Исходный тип: {sourceDeliveryType}. Тип новой доставки выбирается независимо.
                   </p>
                 )}
               </div>
@@ -310,7 +297,7 @@ export function AdditionalOrderDialog({
                   disabled={isPending || !deliveryType}
                   data-testid="button-continue-additional-order"
                 >
-                  Далее: Новый заказ
+                  {standardService ? "Далее: Доставка" : "Далее: Новый заказ"}
                 </Button>
               </DialogFooter>
             </>
@@ -320,7 +307,13 @@ export function AdditionalOrderDialog({
                 <span className="text-muted-foreground">Тип поставки: </span>
                 <span className="font-medium">{deliveryType}</span>
               </div>
-              <OrderFormFields
+              {standardService ? (
+                <div className="space-y-2">
+                  <p className="text-sm text-muted-foreground">Стандартная доставка — выбирать продукцию не нужно.</p>
+                  <Label htmlFor="standard-delivery-note">Примечание</Label>
+                  <Input id="standard-delivery-note" value={note} onChange={(event) => setNote(event.target.value)} />
+                </div>
+              ) : <OrderFormFields
                 clients={[]}
                 products={productRows}
                 clientId={delivery.clientId ?? ""}
@@ -346,13 +339,13 @@ export function AdditionalOrderDialog({
                 noteId="additional-order-note"
                 productTestIdPrefix="additional-order"
                 hidePrices
-              />
-              {productsLoading || (!products && !productsError) ? (
+              />}
+              {!standardService && (productsLoading || (!products && !productsError)) ? (
                 <p className="text-sm text-muted-foreground">
                   Загружаем каталог товаров…
                 </p>
               ) : null}
-              {productsError && (
+              {!standardService && productsError && (
                 <Alert variant="destructive">
                   <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
                     <span>
@@ -384,10 +377,10 @@ export function AdditionalOrderDialog({
                 </Button>
                 <Button
                   type="submit"
-                  disabled={isPending || productsUnavailable || !itemsLoaded}
+                  disabled={isPending || (!standardService && (productsUnavailable || !itemsLoaded))}
                   data-testid="button-save-additional-order"
                 >
-                  {isPending ? "Сохранение…" : "Сохранить дополнительный заказ"}
+                  {isPending ? "Сохранение…" : standardService ? "Создать доставку" : "Сохранить дополнительный заказ"}
                 </Button>
               </DialogFooter>
             </>

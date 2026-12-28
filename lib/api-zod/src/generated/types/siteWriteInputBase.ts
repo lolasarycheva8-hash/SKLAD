@@ -5,6 +5,7 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { SiteServiceMode } from "./siteServiceMode";
 
 export interface SiteWriteInputBase {
   name: string;
@@ -13,10 +14,17 @@ export interface SiteWriteInputBase {
   clientId: string;
   manager: string;
   managerContact?: string;
+  /**
+   * Код магазина; пустая строка или null очищает значение
+   * @maxLength 64
+   * @nullable
+   */
+  storeCode?: string | null;
   director: string;
   project: string;
   /** @nullable */
   driverUserId?: string | null;
   deliveryType?: string;
+  serviceMode?: SiteServiceMode;
   features?: string;
 }

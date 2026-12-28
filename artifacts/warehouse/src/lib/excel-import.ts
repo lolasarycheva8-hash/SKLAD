@@ -1,12 +1,36 @@
 import * as XLSX from "xlsx";
 
-export async function parseExcelFile(file: File): Promise<Record<string, unknown>[]> {
+function normalizedHeader(header: string): string {
+  return header.trim().toLowerCase();
+}
+
+export async function parseExcelFile(
+  file: File,
+  canonicalHeaders: readonly string[] = [],
+): Promise<Record<string, unknown>[]> {
   const buffer = await file.arrayBuffer();
   const workbook = XLSX.read(buffer, { type: "array" });
   const firstSheetName = workbook.SheetNames[0];
   if (!firstSheetName) return [];
   const sheet = workbook.Sheets[firstSheetName];
-  return XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
+  const aliases = new Map(canonicalHeaders.map((header) => [normalizedHeader(header), header]));
+  const headers = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1 })[0] ?? [];
+  const seen = new Set<string>();
+  for (const value of headers) {
+    const canonical = aliases.get(normalizedHeader(str(value)));
+    if (!canonical) continue;
+    if (seen.has(canonical)) {
+      throw new Error(`Столбец «${canonical}» указан несколько раз. Оставьте один столбец и повторите загрузку.`);
+    }
+    seen.add(canonical);
+  }
+  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
+  return rows.map((row) => Object.fromEntries(
+    Object.entries(row).map(([header, value]) => [
+      aliases.get(normalizedHeader(header)) ?? header,
+      value,
+    ]),
+  ));
 }
 
 export async function readSheetHeaders(file: File): Promise<string[]> {
@@ -21,8 +45,8 @@ export async function readSheetHeaders(file: File): Promise<string[]> {
 }
 
 export function validateTemplateHeaders(actual: string[], expected: string[]): string[] {
-  const actualSet = new Set(actual.map((h) => h.trim().toLowerCase()));
-  return expected.filter((h) => !actualSet.has(h.trim().toLowerCase()));
+  const actualSet = new Set(actual.map(normalizedHeader));
+  return expected.filter((h) => !actualSet.has(normalizedHeader(h)));
 }
 
 type TemplateReferenceSheet = {
@@ -30,6 +54,8 @@ type TemplateReferenceSheet = {
   rows: Record<string, unknown>[];
   headers: string[];
   dropdownForHeader?: string;
+  dropdownError?: string;
+  allowBlank?: boolean;
   hidden?: boolean;
 };
 
@@ -112,18 +138,21 @@ export function buildTemplateWorkbook(
       `<definedName name="${definedName}">${excelSheetReference(sheetName)}!$${referenceColumn}$2:$${referenceColumn}$${optionCount + 1}</definedName>`,
     );
     validations.push(
-      `<dataValidation type="list" allowBlank="1" showErrorMessage="1" errorTitle="Неверный водитель" error="Выберите водителя из выпадающего списка." sqref="${targetColumn}2:${targetColumn}1000"><formula1>${definedName}</formula1></dataValidation>`,
+      `<dataValidation type="list" errorStyle="stop" allowBlank="${reference.allowBlank === false ? 0 : 1}" showDropDown="0" showErrorMessage="1" errorTitle="Неверное значение" error="${xmlEscape(reference.dropdownError ?? "Выберите значение из выпадающего списка.")}" sqref="${targetColumn}2:${targetColumn}1048576"><formula1>${definedName}</formula1></dataValidation>`,
     );
   }
 
+  if (validations.length === 0) return new Uint8Array(initialBytes);
   replaceZipEntry(
     archive,
     "Root Entry/xl/worksheets/sheet1.xml",
-    (xml) =>
-      xml.replace(
-        "<ignoredErrors>",
-        `<dataValidations count="${validations.length}">${validations.join("")}</dataValidations><ignoredErrors>`,
-      ),
+    (xml) => {
+      const validationXml = `<dataValidations count="${validations.length}">${validations.join("")}</dataValidations>`;
+      // OOXML requires dataValidations after sheetData and before ignoredErrors/pageMargins.
+      const anchor = ["<ignoredErrors>", "<pageMargins", "</worksheet>"].find((tag) => xml.includes(tag));
+      if (!anchor) throw new Error("Не удалось добавить выпадающие списки в шаблон Excel");
+      return xml.replace(anchor, `${validationXml}${anchor}`);
+    },
   );
   replaceZipEntry(archive, "Root Entry/xl/workbook.xml", (xml) => {
     let updated = xml.replace(

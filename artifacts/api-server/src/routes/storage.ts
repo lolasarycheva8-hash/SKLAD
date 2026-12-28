@@ -15,11 +15,23 @@ import {
   canAccessDeliveryActs,
   canEditDeliveries,
   canUploadDeliveryActs,
+  ensureDeliveryActFileNameExtension,
+  isAllowedDeliveryActMimeType,
 } from "../lib/delivery-acts";
 import { createStorageFailureLogFields } from "../lib/storage-log-sanitizer";
 
 const router: IRouter = Router();
 const objectStorageService = new ObjectStorageService();
+
+// External housekeeping is separate from authorization so integration tests can
+// exercise the real preflight route without touching stored files.
+export const storageUploadPreflightEffects = {
+  async runCleanupIfDue(): Promise<void> {
+    const { deliveryUploadCleanupCoordinator } =
+      await import("../lib/delivery-upload-cleanup-runtime");
+    await deliveryUploadCleanupCoordinator.runIfDue();
+  },
+};
 
 // This router is mounted behind requireAuth (Clerk); req.appUser is set for
 // every authenticated request.
@@ -82,9 +94,7 @@ router.post(
       // Autoscaled instances may have been asleep past the timer deadline.
       // This shared coordinator coalesces simultaneous requests and never
       // rejects an upload request solely because cleanup failed.
-      const { deliveryUploadCleanupCoordinator } =
-        await import("../lib/delivery-upload-cleanup-runtime");
-      await deliveryUploadCleanupCoordinator.runIfDue();
+      await storageUploadPreflightEffects.runCleanupIfDue();
       const uploadURL = await objectStorageService.getObjectEntityUploadURL();
       const objectPath =
         objectStorageService.normalizeObjectEntityPath(uploadURL);
@@ -180,6 +190,8 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
     const [registered] = await db
       .select({
         id: deliveryPhotosTable.id,
+        fileName: deliveryPhotosTable.fileName,
+      mimeType: deliveryPhotosTable.mimeType,
         driverUserId: deliveriesTable.driverUserId,
         archivedAt: deliveriesTable.archivedAt,
       })
@@ -211,14 +223,26 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
     const objectFile =
       await objectStorageService.getObjectEntityFile(objectPath);
 
+    // Availability probes must not download the file from storage.
+    if (req.method === "HEAD") {
+      res.status(200).end();
+      return;
+    }
+
     const response = await objectStorageService.downloadObject(objectFile);
 
     res.status(response.status);
     response.headers.forEach((value, key) => res.setHeader(key, value));
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
-    const contentType =
+    const responseContentType =
       response.headers.get("content-type") ?? "application/octet-stream";
+    const contentType = isAllowedDeliveryActMimeType(responseContentType)
+      ? responseContentType
+      : isAllowedDeliveryActMimeType(registered.mimeType)
+        ? registered.mimeType
+        : responseContentType;
+    res.setHeader("Content-Type", contentType);
     const safeInlineTypes = new Set([
       "application/pdf",
       "image/jpeg",
@@ -227,8 +251,22 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
       "image/heic",
       "image/heif",
     ]);
-    if (!safeInlineTypes.has(contentType)) {
-      res.setHeader("Content-Disposition", 'attachment; filename="download"');
+    if (req.query.download === "1" || !safeInlineTypes.has(contentType)) {
+      const fileName = Buffer.from(
+        ensureDeliveryActFileNameExtension(
+          registered.fileName,
+          contentType,
+        ).replace(/[\u0000-\u001f\u007f/\\]/g, "_"),
+        "utf8",
+      ).toString("utf8");
+      const encodedName = encodeURIComponent(fileName || "delivery-act")
+        .replace(/['()*]/g, (character) =>
+          `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+        );
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="delivery-act"; filename*=UTF-8''${encodedName}`,
+      );
     }
 
     if (response.body) {

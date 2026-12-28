@@ -68,6 +68,7 @@ export function startProductionDeliveryUploadCleanupScheduler(): void {
   if (scheduler) return;
   scheduler = startDeliveryUploadCleanupScheduler(config, {
     runCleanup: () => deliveryUploadCleanupCoordinator.runIfDue(),
+    getNextDelayMs: () => deliveryUploadCleanupCoordinator.getNextDelayMs(),
     logger,
     setTimeout,
     clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),

@@ -4,12 +4,24 @@ import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 
 import { File, Storage } from '@google-cloud/storage';
+import type pg from 'pg';
 
 import { ObjectStorageService } from './objectStorage';
 
+const barrierPool = {
+  connect(callback: (error: Error | undefined, client: object) => void) {
+    callback(undefined, {
+      query: async (config: { text: string }) => ({
+        rows: [{ [config.text.includes('try_') ? 'acquired' : 'released']: true }],
+      }),
+      release() {},
+    });
+  },
+} as unknown as pg.Pool;
+
 class LocalObjectStorageService extends ObjectStorageService {
   constructor(private readonly localFile: File) {
-    super();
+    super(barrierPool);
   }
 
   override async getObjectEntityFile(): Promise<File> {

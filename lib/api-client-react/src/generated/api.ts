@@ -20,12 +20,25 @@ import type {
   AddDeliveryPhotoInput,
   AdditionalDeliveryOrderInput,
   AdditionalDeliveryOrderResult,
+  AdditionalOrderReviewInput,
   AppUser,
   AuditLogPage,
+  BotAdditionalOrderInput,
+  BotAdditionalOrderResult,
+  BotApiKey,
+  BotDeliveryChanges,
+  BotDeliveryCommentInput,
+  BotDeliveryCommentResult,
+  BotFleetSummary,
+  BotOrder,
+  BotProduct,
+  BotSite,
+  BotSiteDeliveries,
   Category,
   ClearAllDataResult,
   Client,
   CloseSiteInput,
+  CreateBotApiKeyInput,
   CreateCategoryInput,
   CreateClientInput,
   CreateDeliveriesBulkInput,
@@ -36,6 +49,7 @@ import type {
   CreateInventoryRequestInput,
   CreateOrderInput,
   CreateOrderPaymentInput,
+  CreateOrderSummaryInput,
   CreateProductInput,
   CreateProductsBulkInput,
   CreateShipmentInput,
@@ -43,6 +57,7 @@ import type {
   CreateSitesBulkInput,
   CreateTradeNameInput,
   CreateUserInput,
+  CreatedBotApiKey,
   DashboardSummary,
   DecideInventoryRequestInput,
   DeleteClientConflict,
@@ -50,31 +65,62 @@ import type {
   DeleteDeliveryPhoto404,
   DeleteShipmentInput,
   Delivery,
+  DeliveryActFilenameRepairResult,
   DeliveryCommentUpdate,
   DeliveryDashboardSummary,
   DeliveryPhoto,
+  DeliveryScheduleImportStatus,
   DeliverySiteLookup,
   DeliveryTypeEntry,
   DeliveryUploadCleanupHealth,
   DownloadDeliveryActsForPeriodParams,
   DriverUser,
   ErrorResponse,
+  GetBotFleetDeliveriesParams,
   GetDeliveryDashboardSummaryParams,
+  GetDeliveryScheduleImportStatusParams,
   GetMySitesSummaryParams,
   GoodsReceipt,
   HealthStatus,
   InventoryItem,
+  InventoryRecord,
+  InventoryRecordImport,
+  InventoryRecordImportError,
+  InventoryRecordImportResult,
+  InventoryRecordInput,
+  InventoryRecordUpdate,
   InventoryRequest,
+  InvoiceCancelInput,
+  InvoiceLegacyOrder,
+  InvoicePayer,
+  InvoicePayerAssignments,
+  InvoicePayerAssignmentsUpdateInput,
+  InvoicePayerAssignmentsUpdateResponse,
+  InvoicePayerUpdateInput,
+  InvoicePreview,
+  InvoiceRequest,
+  InvoiceRequestInput,
+  InvoiceRequestUpdateInput,
+  InvoiceSettings,
+  InvoiceSettingsUpdateInput,
   LegacyDriverAssignmentCandidate,
   LegacyDriverAssignmentResolutionInput,
   LegacyDriverAssignmentResolutionResult,
   LegacyDriverSimilarityReviewInput,
   LegacyDriverSimilarityReviewResult,
   ListAuditLogParams,
+  ListBotDeliveryChangesParams,
+  ListBotProductsParams,
+  ListBotSiteDeliveriesParams,
+  ListBotSitesParams,
   ListClientsParams,
   ListDeliveriesParams,
+  ListInventoryRecordsParams,
   ListInventoryRequestsParams,
+  ListInvoicePayerAssignmentsParams,
+  ListInvoicesParams,
   ListMyDeliveriesParams,
+  ListOrderSummariesParams,
   ListOrdersParams,
   ListProductsParams,
   ListShipmentsParams,
@@ -85,12 +131,22 @@ import type {
   Order,
   OrderPayment,
   OrderShipmentLookup,
+  OrderSiteLookup,
+  OrderSummary,
+  OrderSummaryConflict,
+  OrderSummaryPeriodInput,
+  OrderSummaryPreview,
+  PreviewInvoicesParams,
   PricedProductLookup,
   Product,
+  ProductImportResult,
   ReceiptProductLookup,
   ReplaceDeliveriesBulkInput,
   RescheduleDeliveryInput,
   RestoreDelivery409,
+  ScheduleReviewInput,
+  ScheduleReviewResult,
+  SearchBotOrdersParams,
   Shipment,
   ShipmentOrderLookup,
   ShipmentSiteLookup,
@@ -103,7 +159,10 @@ import type {
   UpdateClientInput,
   UpdateDeliveriesActualBulkInput,
   UpdateDeliveriesActualBulkResult,
+  UpdateDeliveriesBulkInput,
+  UpdateDeliveriesBulkResult,
   UpdateDeliveryInput,
+  UpdateDeliveryPhotoCaptionInput,
   UpdateGoodsReceiptInput,
   UpdateInventoryItemInput,
   UpdateOrderInput,
@@ -142,6 +201,537 @@ const withQueryKey = <T extends object, K>(
     });
   }
   return result;
+};
+
+export const getReviewDeliveryScheduleUrl = () => {
+  return `/api/deliveries/schedule-review`;
+};
+
+export const reviewDeliverySchedule = async (
+  scheduleReviewInput: ScheduleReviewInput,
+  options?: RequestInit,
+): Promise<ScheduleReviewResult> => {
+  return customFetch<ScheduleReviewResult>(getReviewDeliveryScheduleUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(scheduleReviewInput),
+  });
+};
+
+export const getReviewDeliveryScheduleMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof reviewDeliverySchedule>>,
+    TError,
+    { data: BodyType<ScheduleReviewInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof reviewDeliverySchedule>>,
+  TError,
+  { data: BodyType<ScheduleReviewInput> },
+  TContext
+> => {
+  const mutationKey = ["reviewDeliverySchedule"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof reviewDeliverySchedule>>,
+    { data: BodyType<ScheduleReviewInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return reviewDeliverySchedule(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ReviewDeliveryScheduleMutationResult = NonNullable<
+  Awaited<ReturnType<typeof reviewDeliverySchedule>>
+>;
+export type ReviewDeliveryScheduleMutationBody = BodyType<ScheduleReviewInput>;
+export type ReviewDeliveryScheduleMutationError = ErrorType<void>;
+
+export const useReviewDeliverySchedule = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof reviewDeliverySchedule>>,
+    TError,
+    { data: BodyType<ScheduleReviewInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof reviewDeliverySchedule>>,
+  TError,
+  { data: BodyType<ScheduleReviewInput> },
+  TContext
+> => {
+  return useMutation(getReviewDeliveryScheduleMutationOptions(options));
+};
+
+export const getListInventoryRecordsUrl = (
+  params?: ListInventoryRecordsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/inventory-records?${stringifiedParams}`
+    : `/api/inventory-records`;
+};
+
+/**
+ * @summary List inventory records (admin only)
+ */
+export const listInventoryRecords = async (
+  params?: ListInventoryRecordsParams,
+  options?: RequestInit,
+): Promise<InventoryRecord[]> => {
+  return customFetch<InventoryRecord[]>(getListInventoryRecordsUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListInventoryRecordsQueryKey = (
+  params?: ListInventoryRecordsParams,
+) => {
+  return [`/api/inventory-records`, ...(params ? [params] : [])] as const;
+};
+
+export const getListInventoryRecordsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listInventoryRecords>>,
+  TError = ErrorType<void>,
+>(
+  params?: ListInventoryRecordsParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listInventoryRecords>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getListInventoryRecordsQueryKey(params);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof listInventoryRecords>>
+  > = ({ signal }) =>
+    listInventoryRecords(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listInventoryRecords>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListInventoryRecordsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listInventoryRecords>>
+>;
+export type ListInventoryRecordsQueryError = ErrorType<void>;
+
+/**
+ * @summary List inventory records (admin only)
+ */
+
+export function useListInventoryRecords<
+  TData = Awaited<ReturnType<typeof listInventoryRecords>>,
+  TError = ErrorType<void>,
+>(
+  params?: ListInventoryRecordsParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listInventoryRecords>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListInventoryRecordsQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getCreateInventoryRecordUrl = () => {
+  return `/api/inventory-records`;
+};
+
+/**
+ * @summary Create an inventory record (admin only)
+ */
+export const createInventoryRecord = async (
+  inventoryRecordInput: InventoryRecordInput,
+  options?: RequestInit,
+): Promise<InventoryRecord> => {
+  return customFetch<InventoryRecord>(getCreateInventoryRecordUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(inventoryRecordInput),
+  });
+};
+
+export const getCreateInventoryRecordMutationOptions = <
+  TError = ErrorType<ErrorResponse | void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createInventoryRecord>>,
+    TError,
+    { data: BodyType<InventoryRecordInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createInventoryRecord>>,
+  TError,
+  { data: BodyType<InventoryRecordInput> },
+  TContext
+> => {
+  const mutationKey = ["createInventoryRecord"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createInventoryRecord>>,
+    { data: BodyType<InventoryRecordInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return createInventoryRecord(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreateInventoryRecordMutationResult = NonNullable<
+  Awaited<ReturnType<typeof createInventoryRecord>>
+>;
+export type CreateInventoryRecordMutationBody = BodyType<InventoryRecordInput>;
+export type CreateInventoryRecordMutationError =
+  ErrorType<ErrorResponse | void>;
+
+/**
+ * @summary Create an inventory record (admin only)
+ */
+export const useCreateInventoryRecord = <
+  TError = ErrorType<ErrorResponse | void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createInventoryRecord>>,
+    TError,
+    { data: BodyType<InventoryRecordInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof createInventoryRecord>>,
+  TError,
+  { data: BodyType<InventoryRecordInput> },
+  TContext
+> => {
+  return useMutation(getCreateInventoryRecordMutationOptions(options));
+};
+
+export const getBulkCreateInventoryRecordsUrl = () => {
+  return `/api/inventory-records/bulk`;
+};
+
+/**
+ * Equipment identifiers are globally unique; SKU is unique per kind. Identifiers are trimmed and compared case-insensitively. Any invalid or duplicate row rejects the entire batch.
+ * @summary Atomically create inventory records without overwriting (admin only)
+ */
+export const bulkCreateInventoryRecords = async (
+  inventoryRecordImport: InventoryRecordImport,
+  options?: RequestInit,
+): Promise<InventoryRecordImportResult> => {
+  return customFetch<InventoryRecordImportResult>(
+    getBulkCreateInventoryRecordsUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(inventoryRecordImport),
+    },
+  );
+};
+
+export const getBulkCreateInventoryRecordsMutationOptions = <
+  TError = ErrorType<InventoryRecordImportError | void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof bulkCreateInventoryRecords>>,
+    TError,
+    { data: BodyType<InventoryRecordImport> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof bulkCreateInventoryRecords>>,
+  TError,
+  { data: BodyType<InventoryRecordImport> },
+  TContext
+> => {
+  const mutationKey = ["bulkCreateInventoryRecords"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof bulkCreateInventoryRecords>>,
+    { data: BodyType<InventoryRecordImport> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return bulkCreateInventoryRecords(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type BulkCreateInventoryRecordsMutationResult = NonNullable<
+  Awaited<ReturnType<typeof bulkCreateInventoryRecords>>
+>;
+export type BulkCreateInventoryRecordsMutationBody =
+  BodyType<InventoryRecordImport>;
+export type BulkCreateInventoryRecordsMutationError =
+  ErrorType<InventoryRecordImportError | void>;
+
+/**
+ * @summary Atomically create inventory records without overwriting (admin only)
+ */
+export const useBulkCreateInventoryRecords = <
+  TError = ErrorType<InventoryRecordImportError | void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof bulkCreateInventoryRecords>>,
+    TError,
+    { data: BodyType<InventoryRecordImport> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof bulkCreateInventoryRecords>>,
+  TError,
+  { data: BodyType<InventoryRecordImport> },
+  TContext
+> => {
+  return useMutation(getBulkCreateInventoryRecordsMutationOptions(options));
+};
+
+export const getUpdateInventoryRecordUrl = (id: string) => {
+  return `/api/inventory-records/${id}`;
+};
+
+/**
+ * @summary Update inventory record; kind is immutable (admin only)
+ */
+export const updateInventoryRecord = async (
+  id: string,
+  inventoryRecordUpdate: InventoryRecordUpdate,
+  options?: RequestInit,
+): Promise<InventoryRecord> => {
+  return customFetch<InventoryRecord>(getUpdateInventoryRecordUrl(id), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(inventoryRecordUpdate),
+  });
+};
+
+export const getUpdateInventoryRecordMutationOptions = <
+  TError = ErrorType<ErrorResponse | void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateInventoryRecord>>,
+    TError,
+    { id: string; data: BodyType<InventoryRecordUpdate> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateInventoryRecord>>,
+  TError,
+  { id: string; data: BodyType<InventoryRecordUpdate> },
+  TContext
+> => {
+  const mutationKey = ["updateInventoryRecord"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateInventoryRecord>>,
+    { id: string; data: BodyType<InventoryRecordUpdate> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return updateInventoryRecord(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateInventoryRecordMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateInventoryRecord>>
+>;
+export type UpdateInventoryRecordMutationBody = BodyType<InventoryRecordUpdate>;
+export type UpdateInventoryRecordMutationError =
+  ErrorType<ErrorResponse | void>;
+
+/**
+ * @summary Update inventory record; kind is immutable (admin only)
+ */
+export const useUpdateInventoryRecord = <
+  TError = ErrorType<ErrorResponse | void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateInventoryRecord>>,
+    TError,
+    { id: string; data: BodyType<InventoryRecordUpdate> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updateInventoryRecord>>,
+  TError,
+  { id: string; data: BodyType<InventoryRecordUpdate> },
+  TContext
+> => {
+  return useMutation(getUpdateInventoryRecordMutationOptions(options));
+};
+
+export const getDeleteInventoryRecordUrl = (id: string) => {
+  return `/api/inventory-records/${id}`;
+};
+
+/**
+ * @summary Delete inventory record (admin only)
+ */
+export const deleteInventoryRecord = async (
+  id: string,
+  options?: RequestInit,
+): Promise<void> => {
+  return customFetch<void>(getDeleteInventoryRecordUrl(id), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getDeleteInventoryRecordMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteInventoryRecord>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof deleteInventoryRecord>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  const mutationKey = ["deleteInventoryRecord"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof deleteInventoryRecord>>,
+    { id: string }
+  > = (props) => {
+    const { id } = props ?? {};
+
+    return deleteInventoryRecord(id, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type DeleteInventoryRecordMutationResult = NonNullable<
+  Awaited<ReturnType<typeof deleteInventoryRecord>>
+>;
+
+export type DeleteInventoryRecordMutationError = ErrorType<void>;
+
+/**
+ * @summary Delete inventory record (admin only)
+ */
+export const useDeleteInventoryRecord = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteInventoryRecord>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof deleteInventoryRecord>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  return useMutation(getDeleteInventoryRecordMutationOptions(options));
 };
 
 export const getHealthCheckUrl = () => {
@@ -737,13 +1327,13 @@ export const getCreateProductsBulkUrl = () => {
 };
 
 /**
- * @summary Create multiple products at once (импорт из Excel), upsert by sku
+ * @summary Atomic product import, match by SKU or unambiguous name when SKU is blank
  */
 export const createProductsBulk = async (
   createProductsBulkInput: CreateProductsBulkInput,
   options?: RequestInit,
-): Promise<Product[]> => {
-  return customFetch<Product[]>(getCreateProductsBulkUrl(), {
+): Promise<ProductImportResult> => {
+  return customFetch<ProductImportResult>(getCreateProductsBulkUrl(), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...options?.headers },
@@ -752,7 +1342,7 @@ export const createProductsBulk = async (
 };
 
 export const getCreateProductsBulkMutationOptions = <
-  TError = ErrorType<unknown>,
+  TError = ErrorType<void>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -793,13 +1383,13 @@ export type CreateProductsBulkMutationResult = NonNullable<
   Awaited<ReturnType<typeof createProductsBulk>>
 >;
 export type CreateProductsBulkMutationBody = BodyType<CreateProductsBulkInput>;
-export type CreateProductsBulkMutationError = ErrorType<unknown>;
+export type CreateProductsBulkMutationError = ErrorType<void>;
 
 /**
- * @summary Create multiple products at once (импорт из Excel), upsert by sku
+ * @summary Atomic product import, match by SKU or unambiguous name when SKU is blank
  */
 export const useCreateProductsBulk = <
-  TError = ErrorType<unknown>,
+  TError = ErrorType<void>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -2581,7 +3171,7 @@ export const getListDeliveriesQueryKey = (params?: ListDeliveriesParams) => {
 
 export const getListDeliveriesQueryOptions = <
   TData = Awaited<ReturnType<typeof listDeliveries>>,
-  TError = ErrorType<unknown>,
+  TError = ErrorType<ErrorResponse>,
 >(
   params?: ListDeliveriesParams,
   options?: {
@@ -2611,7 +3201,7 @@ export const getListDeliveriesQueryOptions = <
 export type ListDeliveriesQueryResult = NonNullable<
   Awaited<ReturnType<typeof listDeliveries>>
 >;
-export type ListDeliveriesQueryError = ErrorType<unknown>;
+export type ListDeliveriesQueryError = ErrorType<ErrorResponse>;
 
 /**
  * @summary List delivery schedule entries
@@ -2619,7 +3209,7 @@ export type ListDeliveriesQueryError = ErrorType<unknown>;
 
 export function useListDeliveries<
   TData = Awaited<ReturnType<typeof listDeliveries>>,
-  TError = ErrorType<unknown>,
+  TError = ErrorType<ErrorResponse>,
 >(
   params?: ListDeliveriesParams,
   options?: {
@@ -2726,11 +3316,122 @@ export const useCreateDelivery = <
   return useMutation(getCreateDeliveryMutationOptions(options));
 };
 
+export const getGetDeliveryScheduleImportStatusUrl = (
+  params: GetDeliveryScheduleImportStatusParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/deliveries/schedule-import-status?${stringifiedParams}`
+    : `/api/deliveries/schedule-import-status`;
+};
+
+/**
+ * @summary Shared first-import permission for a schedule month
+ */
+export const getDeliveryScheduleImportStatus = async (
+  params: GetDeliveryScheduleImportStatusParams,
+  options?: RequestInit,
+): Promise<DeliveryScheduleImportStatus> => {
+  return customFetch<DeliveryScheduleImportStatus>(
+    getGetDeliveryScheduleImportStatusUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getGetDeliveryScheduleImportStatusQueryKey = (
+  params?: GetDeliveryScheduleImportStatusParams,
+) => {
+  return [
+    `/api/deliveries/schedule-import-status`,
+    ...(params ? [params] : []),
+  ] as const;
+};
+
+export const getGetDeliveryScheduleImportStatusQueryOptions = <
+  TData = Awaited<ReturnType<typeof getDeliveryScheduleImportStatus>>,
+  TError = ErrorType<void>,
+>(
+  params: GetDeliveryScheduleImportStatusParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getDeliveryScheduleImportStatus>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ??
+    getGetDeliveryScheduleImportStatusQueryKey(params);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getDeliveryScheduleImportStatus>>
+  > = ({ signal }) =>
+    getDeliveryScheduleImportStatus(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getDeliveryScheduleImportStatus>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetDeliveryScheduleImportStatusQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getDeliveryScheduleImportStatus>>
+>;
+export type GetDeliveryScheduleImportStatusQueryError = ErrorType<void>;
+
+/**
+ * @summary Shared first-import permission for a schedule month
+ */
+
+export function useGetDeliveryScheduleImportStatus<
+  TData = Awaited<ReturnType<typeof getDeliveryScheduleImportStatus>>,
+  TError = ErrorType<void>,
+>(
+  params: GetDeliveryScheduleImportStatusParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getDeliveryScheduleImportStatus>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetDeliveryScheduleImportStatusQueryOptions(
+    params,
+    options,
+  );
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
 export const getCreateDeliveriesBulkUrl = () => {
   return `/api/deliveries/bulk`;
 };
 
 /**
+ * Администратор может загружать повторно. Логист с доступом к доставкам может выполнить одну успешную загрузку одного месяца, общую для всех логистов. Дополнительные заказы сохраняются.
  * @summary Create multiple planned deliveries at once (генерация графика на месяц)
  */
 export const createDeliveriesBulk = async (
@@ -2746,7 +3447,7 @@ export const createDeliveriesBulk = async (
 };
 
 export const getCreateDeliveriesBulkMutationOptions = <
-  TError = ErrorType<unknown>,
+  TError = ErrorType<void>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -2788,13 +3489,13 @@ export type CreateDeliveriesBulkMutationResult = NonNullable<
 >;
 export type CreateDeliveriesBulkMutationBody =
   BodyType<CreateDeliveriesBulkInput>;
-export type CreateDeliveriesBulkMutationError = ErrorType<unknown>;
+export type CreateDeliveriesBulkMutationError = ErrorType<void>;
 
 /**
  * @summary Create multiple planned deliveries at once (генерация графика на месяц)
  */
 export const useCreateDeliveriesBulk = <
-  TError = ErrorType<unknown>,
+  TError = ErrorType<void>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -2811,6 +3512,90 @@ export const useCreateDeliveriesBulk = <
   TContext
 > => {
   return useMutation(getCreateDeliveriesBulkMutationOptions(options));
+};
+
+export const getRepairDeliveryActFilenamesUrl = () => {
+  return `/api/deliveries/acts/repair-filenames`;
+};
+
+/**
+ * @summary Add missing extensions to delivery act display names
+ */
+export const repairDeliveryActFilenames = async (
+  options?: RequestInit,
+): Promise<DeliveryActFilenameRepairResult> => {
+  return customFetch<DeliveryActFilenameRepairResult>(
+    getRepairDeliveryActFilenamesUrl(),
+    {
+      ...options,
+      method: "POST",
+    },
+  );
+};
+
+export const getRepairDeliveryActFilenamesMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof repairDeliveryActFilenames>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof repairDeliveryActFilenames>>,
+  TError,
+  void,
+  TContext
+> => {
+  const mutationKey = ["repairDeliveryActFilenames"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof repairDeliveryActFilenames>>,
+    void
+  > = () => {
+    return repairDeliveryActFilenames(requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RepairDeliveryActFilenamesMutationResult = NonNullable<
+  Awaited<ReturnType<typeof repairDeliveryActFilenames>>
+>;
+
+export type RepairDeliveryActFilenamesMutationError = ErrorType<void>;
+
+/**
+ * @summary Add missing extensions to delivery act display names
+ */
+export const useRepairDeliveryActFilenames = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof repairDeliveryActFilenames>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof repairDeliveryActFilenames>>,
+  TError,
+  void,
+  TContext
+> => {
+  return useMutation(getRepairDeliveryActFilenamesMutationOptions(options));
 };
 
 export const getDownloadDeliveryActsForPeriodUrl = (
@@ -3096,6 +3881,93 @@ export const useUpdateDeliveriesActualBulk = <
   return useMutation(getUpdateDeliveriesActualBulkMutationOptions(options));
 };
 
+export const getUpdateDeliveriesBulkUrl = () => {
+  return `/api/deliveries/bulk/update`;
+};
+
+/**
+ * @summary Atomically update the driver or planned date for an explicit delivery snapshot
+ */
+export const updateDeliveriesBulk = async (
+  updateDeliveriesBulkInput: UpdateDeliveriesBulkInput,
+  options?: RequestInit,
+): Promise<UpdateDeliveriesBulkResult> => {
+  return customFetch<UpdateDeliveriesBulkResult>(getUpdateDeliveriesBulkUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(updateDeliveriesBulkInput),
+  });
+};
+
+export const getUpdateDeliveriesBulkMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateDeliveriesBulk>>,
+    TError,
+    { data: BodyType<UpdateDeliveriesBulkInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateDeliveriesBulk>>,
+  TError,
+  { data: BodyType<UpdateDeliveriesBulkInput> },
+  TContext
+> => {
+  const mutationKey = ["updateDeliveriesBulk"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateDeliveriesBulk>>,
+    { data: BodyType<UpdateDeliveriesBulkInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return updateDeliveriesBulk(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateDeliveriesBulkMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateDeliveriesBulk>>
+>;
+export type UpdateDeliveriesBulkMutationBody =
+  BodyType<UpdateDeliveriesBulkInput>;
+export type UpdateDeliveriesBulkMutationError = ErrorType<void>;
+
+/**
+ * @summary Atomically update the driver or planned date for an explicit delivery snapshot
+ */
+export const useUpdateDeliveriesBulk = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateDeliveriesBulk>>,
+    TError,
+    { data: BodyType<UpdateDeliveriesBulkInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updateDeliveriesBulk>>,
+  TError,
+  { data: BodyType<UpdateDeliveriesBulkInput> },
+  TContext
+> => {
+  return useMutation(getUpdateDeliveriesBulkMutationOptions(options));
+};
+
 export const getCreateAdditionalDeliveryOrderUrl = (id: string) => {
   return `/api/deliveries/${id}/additional-order`;
 };
@@ -3185,6 +4057,94 @@ export const useCreateAdditionalDeliveryOrder = <
   TContext
 > => {
   return useMutation(getCreateAdditionalDeliveryOrderMutationOptions(options));
+};
+
+export const getReviewAdditionalOrderUrl = (id: string) => {
+  return `/api/deliveries/${id}/additional-order-review`;
+};
+
+/**
+ * @summary Confirm or reject an additional order awaiting logistician review
+ */
+export const reviewAdditionalOrder = async (
+  id: string,
+  additionalOrderReviewInput: AdditionalOrderReviewInput,
+  options?: RequestInit,
+): Promise<Delivery> => {
+  return customFetch<Delivery>(getReviewAdditionalOrderUrl(id), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(additionalOrderReviewInput),
+  });
+};
+
+export const getReviewAdditionalOrderMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof reviewAdditionalOrder>>,
+    TError,
+    { id: string; data: BodyType<AdditionalOrderReviewInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof reviewAdditionalOrder>>,
+  TError,
+  { id: string; data: BodyType<AdditionalOrderReviewInput> },
+  TContext
+> => {
+  const mutationKey = ["reviewAdditionalOrder"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof reviewAdditionalOrder>>,
+    { id: string; data: BodyType<AdditionalOrderReviewInput> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return reviewAdditionalOrder(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ReviewAdditionalOrderMutationResult = NonNullable<
+  Awaited<ReturnType<typeof reviewAdditionalOrder>>
+>;
+export type ReviewAdditionalOrderMutationBody =
+  BodyType<AdditionalOrderReviewInput>;
+export type ReviewAdditionalOrderMutationError = ErrorType<void>;
+
+/**
+ * @summary Confirm or reject an additional order awaiting logistician review
+ */
+export const useReviewAdditionalOrder = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof reviewAdditionalOrder>>,
+    TError,
+    { id: string; data: BodyType<AdditionalOrderReviewInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof reviewAdditionalOrder>>,
+  TError,
+  { id: string; data: BodyType<AdditionalOrderReviewInput> },
+  TContext
+> => {
+  return useMutation(getReviewAdditionalOrderMutationOptions(options));
 };
 
 export const getUpdateDeliveryUrl = (id: string) => {
@@ -3873,6 +4833,94 @@ export const useAddDeliveryPhoto = <
   TContext
 > => {
   return useMutation(getAddDeliveryPhotoMutationOptions(options));
+};
+
+export const getUpdateDeliveryPhotoCaptionUrl = (id: string) => {
+  return `/api/delivery-photos/${id}`;
+};
+
+/**
+ * @summary Изменить подпись отдельного акта доставки
+ */
+export const updateDeliveryPhotoCaption = async (
+  id: string,
+  updateDeliveryPhotoCaptionInput: UpdateDeliveryPhotoCaptionInput,
+  options?: RequestInit,
+): Promise<DeliveryPhoto> => {
+  return customFetch<DeliveryPhoto>(getUpdateDeliveryPhotoCaptionUrl(id), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(updateDeliveryPhotoCaptionInput),
+  });
+};
+
+export const getUpdateDeliveryPhotoCaptionMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateDeliveryPhotoCaption>>,
+    TError,
+    { id: string; data: BodyType<UpdateDeliveryPhotoCaptionInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateDeliveryPhotoCaption>>,
+  TError,
+  { id: string; data: BodyType<UpdateDeliveryPhotoCaptionInput> },
+  TContext
+> => {
+  const mutationKey = ["updateDeliveryPhotoCaption"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateDeliveryPhotoCaption>>,
+    { id: string; data: BodyType<UpdateDeliveryPhotoCaptionInput> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return updateDeliveryPhotoCaption(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateDeliveryPhotoCaptionMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateDeliveryPhotoCaption>>
+>;
+export type UpdateDeliveryPhotoCaptionMutationBody =
+  BodyType<UpdateDeliveryPhotoCaptionInput>;
+export type UpdateDeliveryPhotoCaptionMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Изменить подпись отдельного акта доставки
+ */
+export const useUpdateDeliveryPhotoCaption = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateDeliveryPhotoCaption>>,
+    TError,
+    { id: string; data: BodyType<UpdateDeliveryPhotoCaptionInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updateDeliveryPhotoCaption>>,
+  TError,
+  { id: string; data: BodyType<UpdateDeliveryPhotoCaptionInput> },
+  TContext
+> => {
+  return useMutation(getUpdateDeliveryPhotoCaptionMutationOptions(options));
 };
 
 export const getDeleteDeliveryPhotoUrl = (id: string) => {
@@ -5360,6 +6408,81 @@ export function useListOrderClientLookup<
   request?: SecondParameter<typeof customFetch>;
 }): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
   const queryOptions = getListOrderClientLookupQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getListOrderSiteLookupUrl = () => {
+  return `/api/lookups/order-sites`;
+};
+
+/**
+ * @summary List client-linked sites needed to prepare an order
+ */
+export const listOrderSiteLookup = async (
+  options?: RequestInit,
+): Promise<OrderSiteLookup[]> => {
+  return customFetch<OrderSiteLookup[]>(getListOrderSiteLookupUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListOrderSiteLookupQueryKey = () => {
+  return [`/api/lookups/order-sites`] as const;
+};
+
+export const getListOrderSiteLookupQueryOptions = <
+  TData = Awaited<ReturnType<typeof listOrderSiteLookup>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof listOrderSiteLookup>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListOrderSiteLookupQueryKey();
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof listOrderSiteLookup>>
+  > = ({ signal }) => listOrderSiteLookup({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listOrderSiteLookup>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListOrderSiteLookupQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listOrderSiteLookup>>
+>;
+export type ListOrderSiteLookupQueryError = ErrorType<unknown>;
+
+/**
+ * @summary List client-linked sites needed to prepare an order
+ */
+
+export function useListOrderSiteLookup<
+  TData = Awaited<ReturnType<typeof listOrderSiteLookup>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof listOrderSiteLookup>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListOrderSiteLookupQueryOptions(options);
 
   const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
     queryKey: QueryKey;
@@ -7541,6 +8664,1017 @@ export function useGetMySitesSummary<
   return withQueryKey(query, queryOptions.queryKey);
 }
 
+export const getListBotApiKeysUrl = () => {
+  return `/api/bot-keys`;
+};
+
+/**
+ * @summary List service keys for external bots (admin only)
+ */
+export const listBotApiKeys = async (
+  options?: RequestInit,
+): Promise<BotApiKey[]> => {
+  return customFetch<BotApiKey[]>(getListBotApiKeysUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListBotApiKeysQueryKey = () => {
+  return [`/api/bot-keys`] as const;
+};
+
+export const getListBotApiKeysQueryOptions = <
+  TData = Awaited<ReturnType<typeof listBotApiKeys>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof listBotApiKeys>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListBotApiKeysQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listBotApiKeys>>> = ({
+    signal,
+  }) => listBotApiKeys({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listBotApiKeys>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListBotApiKeysQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listBotApiKeys>>
+>;
+export type ListBotApiKeysQueryError = ErrorType<unknown>;
+
+/**
+ * @summary List service keys for external bots (admin only)
+ */
+
+export function useListBotApiKeys<
+  TData = Awaited<ReturnType<typeof listBotApiKeys>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof listBotApiKeys>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListBotApiKeysQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getCreateBotApiKeyUrl = () => {
+  return `/api/bot-keys`;
+};
+
+/**
+ * @summary Issue a service key for an external bot (admin only); the secret is returned once
+ */
+export const createBotApiKey = async (
+  createBotApiKeyInput: CreateBotApiKeyInput,
+  options?: RequestInit,
+): Promise<CreatedBotApiKey> => {
+  return customFetch<CreatedBotApiKey>(getCreateBotApiKeyUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(createBotApiKeyInput),
+  });
+};
+
+export const getCreateBotApiKeyMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createBotApiKey>>,
+    TError,
+    { data: BodyType<CreateBotApiKeyInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createBotApiKey>>,
+  TError,
+  { data: BodyType<CreateBotApiKeyInput> },
+  TContext
+> => {
+  const mutationKey = ["createBotApiKey"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createBotApiKey>>,
+    { data: BodyType<CreateBotApiKeyInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return createBotApiKey(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreateBotApiKeyMutationResult = NonNullable<
+  Awaited<ReturnType<typeof createBotApiKey>>
+>;
+export type CreateBotApiKeyMutationBody = BodyType<CreateBotApiKeyInput>;
+export type CreateBotApiKeyMutationError = ErrorType<void>;
+
+/**
+ * @summary Issue a service key for an external bot (admin only); the secret is returned once
+ */
+export const useCreateBotApiKey = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createBotApiKey>>,
+    TError,
+    { data: BodyType<CreateBotApiKeyInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof createBotApiKey>>,
+  TError,
+  { data: BodyType<CreateBotApiKeyInput> },
+  TContext
+> => {
+  return useMutation(getCreateBotApiKeyMutationOptions(options));
+};
+
+export const getListBotSitesUrl = (params?: ListBotSitesParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/bot/v1/sites?${stringifiedParams}`
+    : `/api/bot/v1/sites`;
+};
+
+/**
+ * @summary Read sites for the MAX delivery bot
+ */
+export const listBotSites = async (
+  params?: ListBotSitesParams,
+  options?: RequestInit,
+): Promise<BotSite[]> => {
+  return customFetch<BotSite[]>(getListBotSitesUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListBotSitesQueryKey = (params?: ListBotSitesParams) => {
+  return [`/api/bot/v1/sites`, ...(params ? [params] : [])] as const;
+};
+
+export const getListBotSitesQueryOptions = <
+  TData = Awaited<ReturnType<typeof listBotSites>>,
+  TError = ErrorType<void>,
+>(
+  params?: ListBotSitesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listBotSites>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListBotSitesQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listBotSites>>> = ({
+    signal,
+  }) => listBotSites(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listBotSites>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListBotSitesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listBotSites>>
+>;
+export type ListBotSitesQueryError = ErrorType<void>;
+
+/**
+ * @summary Read sites for the MAX delivery bot
+ */
+
+export function useListBotSites<
+  TData = Awaited<ReturnType<typeof listBotSites>>,
+  TError = ErrorType<void>,
+>(
+  params?: ListBotSitesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listBotSites>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListBotSitesQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getListBotProductsUrl = (params?: ListBotProductsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/bot/v1/products?${stringifiedParams}`
+    : `/api/bot/v1/products`;
+};
+
+/**
+ * @summary Read products for the MAX delivery bot
+ */
+export const listBotProducts = async (
+  params?: ListBotProductsParams,
+  options?: RequestInit,
+): Promise<BotProduct[]> => {
+  return customFetch<BotProduct[]>(getListBotProductsUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListBotProductsQueryKey = (params?: ListBotProductsParams) => {
+  return [`/api/bot/v1/products`, ...(params ? [params] : [])] as const;
+};
+
+export const getListBotProductsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listBotProducts>>,
+  TError = ErrorType<void>,
+>(
+  params?: ListBotProductsParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listBotProducts>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListBotProductsQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listBotProducts>>> = ({
+    signal,
+  }) => listBotProducts(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listBotProducts>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListBotProductsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listBotProducts>>
+>;
+export type ListBotProductsQueryError = ErrorType<void>;
+
+/**
+ * @summary Read products for the MAX delivery bot
+ */
+
+export function useListBotProducts<
+  TData = Awaited<ReturnType<typeof listBotProducts>>,
+  TError = ErrorType<void>,
+>(
+  params?: ListBotProductsParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listBotProducts>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListBotProductsQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getListBotSiteDeliveriesUrl = (
+  params: ListBotSiteDeliveriesParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/bot/v1/site-deliveries?${stringifiedParams}`
+    : `/api/bot/v1/site-deliveries`;
+};
+
+/**
+ * @summary Read a site's deliveries for a schedule month
+ */
+export const listBotSiteDeliveries = async (
+  params: ListBotSiteDeliveriesParams,
+  options?: RequestInit,
+): Promise<BotSiteDeliveries> => {
+  return customFetch<BotSiteDeliveries>(getListBotSiteDeliveriesUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListBotSiteDeliveriesQueryKey = (
+  params?: ListBotSiteDeliveriesParams,
+) => {
+  return [`/api/bot/v1/site-deliveries`, ...(params ? [params] : [])] as const;
+};
+
+export const getListBotSiteDeliveriesQueryOptions = <
+  TData = Awaited<ReturnType<typeof listBotSiteDeliveries>>,
+  TError = ErrorType<void>,
+>(
+  params: ListBotSiteDeliveriesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listBotSiteDeliveries>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getListBotSiteDeliveriesQueryKey(params);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof listBotSiteDeliveries>>
+  > = ({ signal }) =>
+    listBotSiteDeliveries(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listBotSiteDeliveries>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListBotSiteDeliveriesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listBotSiteDeliveries>>
+>;
+export type ListBotSiteDeliveriesQueryError = ErrorType<void>;
+
+/**
+ * @summary Read a site's deliveries for a schedule month
+ */
+
+export function useListBotSiteDeliveries<
+  TData = Awaited<ReturnType<typeof listBotSiteDeliveries>>,
+  TError = ErrorType<void>,
+>(
+  params: ListBotSiteDeliveriesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listBotSiteDeliveries>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListBotSiteDeliveriesQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getSearchBotOrdersUrl = (params?: SearchBotOrdersParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/bot/v1/orders/search?${stringifiedParams}`
+    : `/api/bot/v1/orders/search`;
+};
+
+/**
+ * @summary Find orders for a site
+ */
+export const searchBotOrders = async (
+  params?: SearchBotOrdersParams,
+  options?: RequestInit,
+): Promise<BotOrder[]> => {
+  return customFetch<BotOrder[]>(getSearchBotOrdersUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getSearchBotOrdersQueryKey = (params?: SearchBotOrdersParams) => {
+  return [`/api/bot/v1/orders/search`, ...(params ? [params] : [])] as const;
+};
+
+export const getSearchBotOrdersQueryOptions = <
+  TData = Awaited<ReturnType<typeof searchBotOrders>>,
+  TError = ErrorType<void>,
+>(
+  params?: SearchBotOrdersParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof searchBotOrders>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getSearchBotOrdersQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof searchBotOrders>>> = ({
+    signal,
+  }) => searchBotOrders(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof searchBotOrders>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type SearchBotOrdersQueryResult = NonNullable<
+  Awaited<ReturnType<typeof searchBotOrders>>
+>;
+export type SearchBotOrdersQueryError = ErrorType<void>;
+
+/**
+ * @summary Find orders for a site
+ */
+
+export function useSearchBotOrders<
+  TData = Awaited<ReturnType<typeof searchBotOrders>>,
+  TError = ErrorType<void>,
+>(
+  params?: SearchBotOrdersParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof searchBotOrders>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getSearchBotOrdersQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getGetBotFleetDeliveriesUrl = (
+  params: GetBotFleetDeliveriesParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/bot/v1/deliveries?${stringifiedParams}`
+    : `/api/bot/v1/deliveries`;
+};
+
+/**
+ * @summary Read the daily plan and completion by driver
+ */
+export const getBotFleetDeliveries = async (
+  params: GetBotFleetDeliveriesParams,
+  options?: RequestInit,
+): Promise<BotFleetSummary> => {
+  return customFetch<BotFleetSummary>(getGetBotFleetDeliveriesUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetBotFleetDeliveriesQueryKey = (
+  params?: GetBotFleetDeliveriesParams,
+) => {
+  return [`/api/bot/v1/deliveries`, ...(params ? [params] : [])] as const;
+};
+
+export const getGetBotFleetDeliveriesQueryOptions = <
+  TData = Awaited<ReturnType<typeof getBotFleetDeliveries>>,
+  TError = ErrorType<unknown>,
+>(
+  params: GetBotFleetDeliveriesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getBotFleetDeliveries>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getGetBotFleetDeliveriesQueryKey(params);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getBotFleetDeliveries>>
+  > = ({ signal }) =>
+    getBotFleetDeliveries(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getBotFleetDeliveries>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetBotFleetDeliveriesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getBotFleetDeliveries>>
+>;
+export type GetBotFleetDeliveriesQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Read the daily plan and completion by driver
+ */
+
+export function useGetBotFleetDeliveries<
+  TData = Awaited<ReturnType<typeof getBotFleetDeliveries>>,
+  TError = ErrorType<unknown>,
+>(
+  params: GetBotFleetDeliveriesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getBotFleetDeliveries>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetBotFleetDeliveriesQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getListBotDeliveryChangesUrl = (
+  params: ListBotDeliveryChangesParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/bot/v1/deliveries/changes?${stringifiedParams}`
+    : `/api/bot/v1/deliveries/changes`;
+};
+
+/**
+ * @summary Read delivery changes since a timestamp
+ */
+export const listBotDeliveryChanges = async (
+  params: ListBotDeliveryChangesParams,
+  options?: RequestInit,
+): Promise<BotDeliveryChanges> => {
+  return customFetch<BotDeliveryChanges>(getListBotDeliveryChangesUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListBotDeliveryChangesQueryKey = (
+  params?: ListBotDeliveryChangesParams,
+) => {
+  return [
+    `/api/bot/v1/deliveries/changes`,
+    ...(params ? [params] : []),
+  ] as const;
+};
+
+export const getListBotDeliveryChangesQueryOptions = <
+  TData = Awaited<ReturnType<typeof listBotDeliveryChanges>>,
+  TError = ErrorType<unknown>,
+>(
+  params: ListBotDeliveryChangesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listBotDeliveryChanges>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getListBotDeliveryChangesQueryKey(params);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof listBotDeliveryChanges>>
+  > = ({ signal }) =>
+    listBotDeliveryChanges(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listBotDeliveryChanges>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListBotDeliveryChangesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listBotDeliveryChanges>>
+>;
+export type ListBotDeliveryChangesQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Read delivery changes since a timestamp
+ */
+
+export function useListBotDeliveryChanges<
+  TData = Awaited<ReturnType<typeof listBotDeliveryChanges>>,
+  TError = ErrorType<unknown>,
+>(
+  params: ListBotDeliveryChangesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listBotDeliveryChanges>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListBotDeliveryChangesQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getCreateBotAdditionalOrderUrl = () => {
+  return `/api/bot/v1/additional-orders`;
+};
+
+/**
+ * @summary Create an additional order for a site's nearest delivery
+ */
+export const createBotAdditionalOrder = async (
+  botAdditionalOrderInput: BotAdditionalOrderInput,
+  options?: RequestInit,
+): Promise<BotAdditionalOrderResult> => {
+  return customFetch<BotAdditionalOrderResult>(
+    getCreateBotAdditionalOrderUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(botAdditionalOrderInput),
+    },
+  );
+};
+
+export const getCreateBotAdditionalOrderMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createBotAdditionalOrder>>,
+    TError,
+    { data: BodyType<BotAdditionalOrderInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createBotAdditionalOrder>>,
+  TError,
+  { data: BodyType<BotAdditionalOrderInput> },
+  TContext
+> => {
+  const mutationKey = ["createBotAdditionalOrder"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createBotAdditionalOrder>>,
+    { data: BodyType<BotAdditionalOrderInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return createBotAdditionalOrder(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreateBotAdditionalOrderMutationResult = NonNullable<
+  Awaited<ReturnType<typeof createBotAdditionalOrder>>
+>;
+export type CreateBotAdditionalOrderMutationBody =
+  BodyType<BotAdditionalOrderInput>;
+export type CreateBotAdditionalOrderMutationError = ErrorType<void>;
+
+/**
+ * @summary Create an additional order for a site's nearest delivery
+ */
+export const useCreateBotAdditionalOrder = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createBotAdditionalOrder>>,
+    TError,
+    { data: BodyType<BotAdditionalOrderInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof createBotAdditionalOrder>>,
+  TError,
+  { data: BodyType<BotAdditionalOrderInput> },
+  TContext
+> => {
+  return useMutation(getCreateBotAdditionalOrderMutationOptions(options));
+};
+
+export const getAddBotDeliveryCommentUrl = (id: string) => {
+  return `/api/bot/v1/deliveries/${id}/comment`;
+};
+
+/**
+ * @summary Append a logistician comment to a delivery
+ */
+export const addBotDeliveryComment = async (
+  id: string,
+  botDeliveryCommentInput: BotDeliveryCommentInput,
+  options?: RequestInit,
+): Promise<BotDeliveryCommentResult> => {
+  return customFetch<BotDeliveryCommentResult>(
+    getAddBotDeliveryCommentUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(botDeliveryCommentInput),
+    },
+  );
+};
+
+export const getAddBotDeliveryCommentMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof addBotDeliveryComment>>,
+    TError,
+    { id: string; data: BodyType<BotDeliveryCommentInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof addBotDeliveryComment>>,
+  TError,
+  { id: string; data: BodyType<BotDeliveryCommentInput> },
+  TContext
+> => {
+  const mutationKey = ["addBotDeliveryComment"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof addBotDeliveryComment>>,
+    { id: string; data: BodyType<BotDeliveryCommentInput> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return addBotDeliveryComment(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type AddBotDeliveryCommentMutationResult = NonNullable<
+  Awaited<ReturnType<typeof addBotDeliveryComment>>
+>;
+export type AddBotDeliveryCommentMutationBody =
+  BodyType<BotDeliveryCommentInput>;
+export type AddBotDeliveryCommentMutationError = ErrorType<void>;
+
+/**
+ * @summary Append a logistician comment to a delivery
+ */
+export const useAddBotDeliveryComment = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof addBotDeliveryComment>>,
+    TError,
+    { id: string; data: BodyType<BotDeliveryCommentInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof addBotDeliveryComment>>,
+  TError,
+  { id: string; data: BodyType<BotDeliveryCommentInput> },
+  TContext
+> => {
+  return useMutation(getAddBotDeliveryCommentMutationOptions(options));
+};
+
+export const getRevokeBotApiKeyUrl = (id: string) => {
+  return `/api/bot-keys/${id}/revoke`;
+};
+
+/**
+ * @summary Revoke a bot service key (admin only)
+ */
+export const revokeBotApiKey = async (
+  id: string,
+  options?: RequestInit,
+): Promise<BotApiKey> => {
+  return customFetch<BotApiKey>(getRevokeBotApiKeyUrl(id), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getRevokeBotApiKeyMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof revokeBotApiKey>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof revokeBotApiKey>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  const mutationKey = ["revokeBotApiKey"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof revokeBotApiKey>>,
+    { id: string }
+  > = (props) => {
+    const { id } = props ?? {};
+
+    return revokeBotApiKey(id, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RevokeBotApiKeyMutationResult = NonNullable<
+  Awaited<ReturnType<typeof revokeBotApiKey>>
+>;
+
+export type RevokeBotApiKeyMutationError = ErrorType<void>;
+
+/**
+ * @summary Revoke a bot service key (admin only)
+ */
+export const useRevokeBotApiKey = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof revokeBotApiKey>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof revokeBotApiKey>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  return useMutation(getRevokeBotApiKeyMutationOptions(options));
+};
+
 export const getListTradeNamesUrl = () => {
   return `/api/trade-names`;
 };
@@ -8382,6 +10516,1639 @@ export const useDeleteClient = <
   return useMutation(getDeleteClientMutationOptions(options));
 };
 
+export const getPreviewOrderSummaryUrl = () => {
+  return `/api/order-summaries/preview`;
+};
+
+export const previewOrderSummary = async (
+  orderSummaryPeriodInput: OrderSummaryPeriodInput,
+  options?: RequestInit,
+): Promise<OrderSummaryPreview> => {
+  return customFetch<OrderSummaryPreview>(getPreviewOrderSummaryUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(orderSummaryPeriodInput),
+  });
+};
+
+export const getPreviewOrderSummaryMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof previewOrderSummary>>,
+    TError,
+    { data: BodyType<OrderSummaryPeriodInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof previewOrderSummary>>,
+  TError,
+  { data: BodyType<OrderSummaryPeriodInput> },
+  TContext
+> => {
+  const mutationKey = ["previewOrderSummary"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof previewOrderSummary>>,
+    { data: BodyType<OrderSummaryPeriodInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return previewOrderSummary(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type PreviewOrderSummaryMutationResult = NonNullable<
+  Awaited<ReturnType<typeof previewOrderSummary>>
+>;
+export type PreviewOrderSummaryMutationBody = BodyType<OrderSummaryPeriodInput>;
+export type PreviewOrderSummaryMutationError = ErrorType<void>;
+
+export const usePreviewOrderSummary = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof previewOrderSummary>>,
+    TError,
+    { data: BodyType<OrderSummaryPeriodInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof previewOrderSummary>>,
+  TError,
+  { data: BodyType<OrderSummaryPeriodInput> },
+  TContext
+> => {
+  return useMutation(getPreviewOrderSummaryMutationOptions(options));
+};
+
+export const getListOrderSummariesUrl = (params?: ListOrderSummariesParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/order-summaries?${stringifiedParams}`
+    : `/api/order-summaries`;
+};
+
+export const listOrderSummaries = async (
+  params?: ListOrderSummariesParams,
+  options?: RequestInit,
+): Promise<OrderSummary[]> => {
+  return customFetch<OrderSummary[]>(getListOrderSummariesUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListOrderSummariesQueryKey = (
+  params?: ListOrderSummariesParams,
+) => {
+  return [`/api/order-summaries`, ...(params ? [params] : [])] as const;
+};
+
+export const getListOrderSummariesQueryOptions = <
+  TData = Awaited<ReturnType<typeof listOrderSummaries>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: ListOrderSummariesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listOrderSummaries>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getListOrderSummariesQueryKey(params);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof listOrderSummaries>>
+  > = ({ signal }) => listOrderSummaries(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listOrderSummaries>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListOrderSummariesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listOrderSummaries>>
+>;
+export type ListOrderSummariesQueryError = ErrorType<unknown>;
+
+export function useListOrderSummaries<
+  TData = Awaited<ReturnType<typeof listOrderSummaries>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: ListOrderSummariesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listOrderSummaries>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListOrderSummariesQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getCreateOrderSummaryUrl = () => {
+  return `/api/order-summaries`;
+};
+
+export const createOrderSummary = async (
+  createOrderSummaryInput: CreateOrderSummaryInput,
+  options?: RequestInit,
+): Promise<OrderSummary> => {
+  return customFetch<OrderSummary>(getCreateOrderSummaryUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(createOrderSummaryInput),
+  });
+};
+
+export const getCreateOrderSummaryMutationOptions = <
+  TError = ErrorType<void | OrderSummaryConflict>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createOrderSummary>>,
+    TError,
+    { data: BodyType<CreateOrderSummaryInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createOrderSummary>>,
+  TError,
+  { data: BodyType<CreateOrderSummaryInput> },
+  TContext
+> => {
+  const mutationKey = ["createOrderSummary"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createOrderSummary>>,
+    { data: BodyType<CreateOrderSummaryInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return createOrderSummary(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreateOrderSummaryMutationResult = NonNullable<
+  Awaited<ReturnType<typeof createOrderSummary>>
+>;
+export type CreateOrderSummaryMutationBody = BodyType<CreateOrderSummaryInput>;
+export type CreateOrderSummaryMutationError =
+  ErrorType<void | OrderSummaryConflict>;
+
+export const useCreateOrderSummary = <
+  TError = ErrorType<void | OrderSummaryConflict>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createOrderSummary>>,
+    TError,
+    { data: BodyType<CreateOrderSummaryInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof createOrderSummary>>,
+  TError,
+  { data: BodyType<CreateOrderSummaryInput> },
+  TContext
+> => {
+  return useMutation(getCreateOrderSummaryMutationOptions(options));
+};
+
+export const getGetOrderSummaryUrl = (id: string) => {
+  return `/api/order-summaries/${id}`;
+};
+
+export const getOrderSummary = async (
+  id: string,
+  options?: RequestInit,
+): Promise<OrderSummary> => {
+  return customFetch<OrderSummary>(getGetOrderSummaryUrl(id), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetOrderSummaryQueryKey = (id: string) => {
+  return [`/api/order-summaries/${id}`] as const;
+};
+
+export const getGetOrderSummaryQueryOptions = <
+  TData = Awaited<ReturnType<typeof getOrderSummary>>,
+  TError = ErrorType<void>,
+>(
+  id: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getOrderSummary>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetOrderSummaryQueryKey(id);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getOrderSummary>>> = ({
+    signal,
+  }) => getOrderSummary(id, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: id !== null && id !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof getOrderSummary>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetOrderSummaryQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getOrderSummary>>
+>;
+export type GetOrderSummaryQueryError = ErrorType<void>;
+
+export function useGetOrderSummary<
+  TData = Awaited<ReturnType<typeof getOrderSummary>>,
+  TError = ErrorType<void>,
+>(
+  id: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getOrderSummary>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetOrderSummaryQueryOptions(id, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getPayOrderSummaryUrl = (id: string) => {
+  return `/api/order-summaries/${id}/pay`;
+};
+
+export const payOrderSummary = async (
+  id: string,
+  options?: RequestInit,
+): Promise<OrderSummary> => {
+  return customFetch<OrderSummary>(getPayOrderSummaryUrl(id), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getPayOrderSummaryMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof payOrderSummary>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof payOrderSummary>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  const mutationKey = ["payOrderSummary"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof payOrderSummary>>,
+    { id: string }
+  > = (props) => {
+    const { id } = props ?? {};
+
+    return payOrderSummary(id, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type PayOrderSummaryMutationResult = NonNullable<
+  Awaited<ReturnType<typeof payOrderSummary>>
+>;
+
+export type PayOrderSummaryMutationError = ErrorType<void>;
+
+export const usePayOrderSummary = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof payOrderSummary>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof payOrderSummary>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  return useMutation(getPayOrderSummaryMutationOptions(options));
+};
+
+export const getListInvoicePayersUrl = () => {
+  return `/api/invoice-payers`;
+};
+
+/**
+ * @summary List invoice payers
+ */
+export const listInvoicePayers = async (
+  options?: RequestInit,
+): Promise<InvoicePayer[]> => {
+  return customFetch<InvoicePayer[]>(getListInvoicePayersUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListInvoicePayersQueryKey = () => {
+  return [`/api/invoice-payers`] as const;
+};
+
+export const getListInvoicePayersQueryOptions = <
+  TData = Awaited<ReturnType<typeof listInvoicePayers>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof listInvoicePayers>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListInvoicePayersQueryKey();
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof listInvoicePayers>>
+  > = ({ signal }) => listInvoicePayers({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listInvoicePayers>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListInvoicePayersQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listInvoicePayers>>
+>;
+export type ListInvoicePayersQueryError = ErrorType<unknown>;
+
+/**
+ * @summary List invoice payers
+ */
+
+export function useListInvoicePayers<
+  TData = Awaited<ReturnType<typeof listInvoicePayers>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof listInvoicePayers>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListInvoicePayersQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getUpdateInvoicePayerUrl = (id: string) => {
+  return `/api/invoice-payers/${id}`;
+};
+
+/**
+ * @summary Update payer legal name or tax ID
+ */
+export const updateInvoicePayer = async (
+  id: string,
+  invoicePayerUpdateInput: InvoicePayerUpdateInput,
+  options?: RequestInit,
+): Promise<InvoicePayer> => {
+  return customFetch<InvoicePayer>(getUpdateInvoicePayerUrl(id), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(invoicePayerUpdateInput),
+  });
+};
+
+export const getUpdateInvoicePayerMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateInvoicePayer>>,
+    TError,
+    { id: string; data: BodyType<InvoicePayerUpdateInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateInvoicePayer>>,
+  TError,
+  { id: string; data: BodyType<InvoicePayerUpdateInput> },
+  TContext
+> => {
+  const mutationKey = ["updateInvoicePayer"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateInvoicePayer>>,
+    { id: string; data: BodyType<InvoicePayerUpdateInput> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return updateInvoicePayer(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateInvoicePayerMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateInvoicePayer>>
+>;
+export type UpdateInvoicePayerMutationBody = BodyType<InvoicePayerUpdateInput>;
+export type UpdateInvoicePayerMutationError = ErrorType<void>;
+
+/**
+ * @summary Update payer legal name or tax ID
+ */
+export const useUpdateInvoicePayer = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateInvoicePayer>>,
+    TError,
+    { id: string; data: BodyType<InvoicePayerUpdateInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updateInvoicePayer>>,
+  TError,
+  { id: string; data: BodyType<InvoicePayerUpdateInput> },
+  TContext
+> => {
+  return useMutation(getUpdateInvoicePayerMutationOptions(options));
+};
+
+export const getGetInvoiceSettingsUrl = () => {
+  return `/api/invoices/settings`;
+};
+
+/**
+ * @summary Get invoice accounting settings
+ */
+export const getInvoiceSettings = async (
+  options?: RequestInit,
+): Promise<InvoiceSettings> => {
+  return customFetch<InvoiceSettings>(getGetInvoiceSettingsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetInvoiceSettingsQueryKey = () => {
+  return [`/api/invoices/settings`] as const;
+};
+
+export const getGetInvoiceSettingsQueryOptions = <
+  TData = Awaited<ReturnType<typeof getInvoiceSettings>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getInvoiceSettings>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetInvoiceSettingsQueryKey();
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getInvoiceSettings>>
+  > = ({ signal }) => getInvoiceSettings({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getInvoiceSettings>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetInvoiceSettingsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getInvoiceSettings>>
+>;
+export type GetInvoiceSettingsQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Get invoice accounting settings
+ */
+
+export function useGetInvoiceSettings<
+  TData = Awaited<ReturnType<typeof getInvoiceSettings>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getInvoiceSettings>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetInvoiceSettingsQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getUpdateInvoiceSettingsUrl = () => {
+  return `/api/invoices/settings`;
+};
+
+/**
+ * @summary Update invoice accounting settings
+ */
+export const updateInvoiceSettings = async (
+  invoiceSettingsUpdateInput: InvoiceSettingsUpdateInput,
+  options?: RequestInit,
+): Promise<InvoiceSettings> => {
+  return customFetch<InvoiceSettings>(getUpdateInvoiceSettingsUrl(), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(invoiceSettingsUpdateInput),
+  });
+};
+
+export const getUpdateInvoiceSettingsMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateInvoiceSettings>>,
+    TError,
+    { data: BodyType<InvoiceSettingsUpdateInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateInvoiceSettings>>,
+  TError,
+  { data: BodyType<InvoiceSettingsUpdateInput> },
+  TContext
+> => {
+  const mutationKey = ["updateInvoiceSettings"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateInvoiceSettings>>,
+    { data: BodyType<InvoiceSettingsUpdateInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return updateInvoiceSettings(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateInvoiceSettingsMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateInvoiceSettings>>
+>;
+export type UpdateInvoiceSettingsMutationBody =
+  BodyType<InvoiceSettingsUpdateInput>;
+export type UpdateInvoiceSettingsMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Update invoice accounting settings
+ */
+export const useUpdateInvoiceSettings = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateInvoiceSettings>>,
+    TError,
+    { data: BodyType<InvoiceSettingsUpdateInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updateInvoiceSettings>>,
+  TError,
+  { data: BodyType<InvoiceSettingsUpdateInput> },
+  TContext
+> => {
+  return useMutation(getUpdateInvoiceSettingsMutationOptions(options));
+};
+
+export const getListInvoicePayerAssignmentsUrl = (
+  params?: ListInvoicePayerAssignmentsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/invoices/assignments?${stringifiedParams}`
+    : `/api/invoices/assignments`;
+};
+
+/**
+ * @summary List client defaults and object payer assignments
+ */
+export const listInvoicePayerAssignments = async (
+  params?: ListInvoicePayerAssignmentsParams,
+  options?: RequestInit,
+): Promise<InvoicePayerAssignments> => {
+  return customFetch<InvoicePayerAssignments>(
+    getListInvoicePayerAssignmentsUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getListInvoicePayerAssignmentsQueryKey = (
+  params?: ListInvoicePayerAssignmentsParams,
+) => {
+  return [`/api/invoices/assignments`, ...(params ? [params] : [])] as const;
+};
+
+export const getListInvoicePayerAssignmentsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listInvoicePayerAssignments>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: ListInvoicePayerAssignmentsParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listInvoicePayerAssignments>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getListInvoicePayerAssignmentsQueryKey(params);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof listInvoicePayerAssignments>>
+  > = ({ signal }) =>
+    listInvoicePayerAssignments(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listInvoicePayerAssignments>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListInvoicePayerAssignmentsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listInvoicePayerAssignments>>
+>;
+export type ListInvoicePayerAssignmentsQueryError = ErrorType<unknown>;
+
+/**
+ * @summary List client defaults and object payer assignments
+ */
+
+export function useListInvoicePayerAssignments<
+  TData = Awaited<ReturnType<typeof listInvoicePayerAssignments>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: ListInvoicePayerAssignmentsParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listInvoicePayerAssignments>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListInvoicePayerAssignmentsQueryOptions(
+    params,
+    options,
+  );
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getUpdateInvoicePayerAssignmentsUrl = () => {
+  return `/api/invoices/assignments`;
+};
+
+/**
+ * @summary Set client default or object-specific payer
+ */
+export const updateInvoicePayerAssignments = async (
+  invoicePayerAssignmentsUpdateInput: InvoicePayerAssignmentsUpdateInput,
+  options?: RequestInit,
+): Promise<InvoicePayerAssignmentsUpdateResponse> => {
+  return customFetch<InvoicePayerAssignmentsUpdateResponse>(
+    getUpdateInvoicePayerAssignmentsUrl(),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(invoicePayerAssignmentsUpdateInput),
+    },
+  );
+};
+
+export const getUpdateInvoicePayerAssignmentsMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateInvoicePayerAssignments>>,
+    TError,
+    { data: BodyType<InvoicePayerAssignmentsUpdateInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateInvoicePayerAssignments>>,
+  TError,
+  { data: BodyType<InvoicePayerAssignmentsUpdateInput> },
+  TContext
+> => {
+  const mutationKey = ["updateInvoicePayerAssignments"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateInvoicePayerAssignments>>,
+    { data: BodyType<InvoicePayerAssignmentsUpdateInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return updateInvoicePayerAssignments(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateInvoicePayerAssignmentsMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateInvoicePayerAssignments>>
+>;
+export type UpdateInvoicePayerAssignmentsMutationBody =
+  BodyType<InvoicePayerAssignmentsUpdateInput>;
+export type UpdateInvoicePayerAssignmentsMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Set client default or object-specific payer
+ */
+export const useUpdateInvoicePayerAssignments = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateInvoicePayerAssignments>>,
+    TError,
+    { data: BodyType<InvoicePayerAssignmentsUpdateInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updateInvoicePayerAssignments>>,
+  TError,
+  { data: BodyType<InvoicePayerAssignmentsUpdateInput> },
+  TContext
+> => {
+  return useMutation(getUpdateInvoicePayerAssignmentsMutationOptions(options));
+};
+
+export const getPreviewInvoicesUrl = (params: PreviewInvoicesParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["deliveryTypes"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? "null" : String(v));
+      });
+      return;
+    }
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/invoices/preview?${stringifiedParams}`
+    : `/api/invoices/preview`;
+};
+
+/**
+ * @summary Preview delivered and unbilled deliveries
+ */
+export const previewInvoices = async (
+  params: PreviewInvoicesParams,
+  options?: RequestInit,
+): Promise<InvoicePreview> => {
+  return customFetch<InvoicePreview>(getPreviewInvoicesUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getPreviewInvoicesQueryKey = (params?: PreviewInvoicesParams) => {
+  return [`/api/invoices/preview`, ...(params ? [params] : [])] as const;
+};
+
+export const getPreviewInvoicesQueryOptions = <
+  TData = Awaited<ReturnType<typeof previewInvoices>>,
+  TError = ErrorType<unknown>,
+>(
+  params: PreviewInvoicesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof previewInvoices>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getPreviewInvoicesQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof previewInvoices>>> = ({
+    signal,
+  }) => previewInvoices(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof previewInvoices>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type PreviewInvoicesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof previewInvoices>>
+>;
+export type PreviewInvoicesQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Preview delivered and unbilled deliveries
+ */
+
+export function usePreviewInvoices<
+  TData = Awaited<ReturnType<typeof previewInvoices>>,
+  TError = ErrorType<unknown>,
+>(
+  params: PreviewInvoicesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof previewInvoices>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getPreviewInvoicesQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getListInvoiceLegacyOrdersUrl = () => {
+  return `/api/invoices/legacy-orders`;
+};
+
+/**
+ * @summary List orders with malformed or missing month
+ */
+export const listInvoiceLegacyOrders = async (
+  options?: RequestInit,
+): Promise<InvoiceLegacyOrder[]> => {
+  return customFetch<InvoiceLegacyOrder[]>(getListInvoiceLegacyOrdersUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListInvoiceLegacyOrdersQueryKey = () => {
+  return [`/api/invoices/legacy-orders`] as const;
+};
+
+export const getListInvoiceLegacyOrdersQueryOptions = <
+  TData = Awaited<ReturnType<typeof listInvoiceLegacyOrders>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof listInvoiceLegacyOrders>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getListInvoiceLegacyOrdersQueryKey();
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof listInvoiceLegacyOrders>>
+  > = ({ signal }) => listInvoiceLegacyOrders({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listInvoiceLegacyOrders>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListInvoiceLegacyOrdersQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listInvoiceLegacyOrders>>
+>;
+export type ListInvoiceLegacyOrdersQueryError = ErrorType<unknown>;
+
+/**
+ * @summary List orders with malformed or missing month
+ */
+
+export function useListInvoiceLegacyOrders<
+  TData = Awaited<ReturnType<typeof listInvoiceLegacyOrders>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof listInvoiceLegacyOrders>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListInvoiceLegacyOrdersQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getListInvoicesUrl = (params?: ListInvoicesParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/invoices?${stringifiedParams}`
+    : `/api/invoices`;
+};
+
+/**
+ * @summary List invoice requests
+ */
+export const listInvoices = async (
+  params?: ListInvoicesParams,
+  options?: RequestInit,
+): Promise<InvoiceRequest[]> => {
+  return customFetch<InvoiceRequest[]>(getListInvoicesUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListInvoicesQueryKey = (params?: ListInvoicesParams) => {
+  return [`/api/invoices`, ...(params ? [params] : [])] as const;
+};
+
+export const getListInvoicesQueryOptions = <
+  TData = Awaited<ReturnType<typeof listInvoices>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: ListInvoicesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listInvoices>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListInvoicesQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listInvoices>>> = ({
+    signal,
+  }) => listInvoices(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listInvoices>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListInvoicesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listInvoices>>
+>;
+export type ListInvoicesQueryError = ErrorType<unknown>;
+
+/**
+ * @summary List invoice requests
+ */
+
+export function useListInvoices<
+  TData = Awaited<ReturnType<typeof listInvoices>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: ListInvoicesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listInvoices>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListInvoicesQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getCreateInvoiceUrl = () => {
+  return `/api/invoices`;
+};
+
+/**
+ * @summary Create a frozen draft from selected delivered rows
+ */
+export const createInvoice = async (
+  invoiceRequestInput: InvoiceRequestInput,
+  options?: RequestInit,
+): Promise<InvoiceRequest> => {
+  return customFetch<InvoiceRequest>(getCreateInvoiceUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(invoiceRequestInput),
+  });
+};
+
+export const getCreateInvoiceMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createInvoice>>,
+    TError,
+    { data: BodyType<InvoiceRequestInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createInvoice>>,
+  TError,
+  { data: BodyType<InvoiceRequestInput> },
+  TContext
+> => {
+  const mutationKey = ["createInvoice"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createInvoice>>,
+    { data: BodyType<InvoiceRequestInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return createInvoice(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreateInvoiceMutationResult = NonNullable<
+  Awaited<ReturnType<typeof createInvoice>>
+>;
+export type CreateInvoiceMutationBody = BodyType<InvoiceRequestInput>;
+export type CreateInvoiceMutationError = ErrorType<void>;
+
+/**
+ * @summary Create a frozen draft from selected delivered rows
+ */
+export const useCreateInvoice = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createInvoice>>,
+    TError,
+    { data: BodyType<InvoiceRequestInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof createInvoice>>,
+  TError,
+  { data: BodyType<InvoiceRequestInput> },
+  TContext
+> => {
+  return useMutation(getCreateInvoiceMutationOptions(options));
+};
+
+export const getGetInvoiceUrl = (id: string) => {
+  return `/api/invoices/${id}`;
+};
+
+/**
+ * @summary Get frozen invoice request details
+ */
+export const getInvoice = async (
+  id: string,
+  options?: RequestInit,
+): Promise<InvoiceRequest> => {
+  return customFetch<InvoiceRequest>(getGetInvoiceUrl(id), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetInvoiceQueryKey = (id: string) => {
+  return [`/api/invoices/${id}`] as const;
+};
+
+export const getGetInvoiceQueryOptions = <
+  TData = Awaited<ReturnType<typeof getInvoice>>,
+  TError = ErrorType<void>,
+>(
+  id: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getInvoice>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetInvoiceQueryKey(id);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getInvoice>>> = ({
+    signal,
+  }) => getInvoice(id, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: id !== null && id !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof getInvoice>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetInvoiceQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getInvoice>>
+>;
+export type GetInvoiceQueryError = ErrorType<void>;
+
+/**
+ * @summary Get frozen invoice request details
+ */
+
+export function useGetInvoice<
+  TData = Awaited<ReturnType<typeof getInvoice>>,
+  TError = ErrorType<void>,
+>(
+  id: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getInvoice>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetInvoiceQueryOptions(id, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getUpdateInvoiceUrl = (id: string) => {
+  return `/api/invoices/${id}`;
+};
+
+/**
+ * @summary Edit draft lines or correct a submitted request
+ */
+export const updateInvoice = async (
+  id: string,
+  invoiceRequestUpdateInput: InvoiceRequestUpdateInput,
+  options?: RequestInit,
+): Promise<InvoiceRequest> => {
+  return customFetch<InvoiceRequest>(getUpdateInvoiceUrl(id), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(invoiceRequestUpdateInput),
+  });
+};
+
+export const getUpdateInvoiceMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateInvoice>>,
+    TError,
+    { id: string; data: BodyType<InvoiceRequestUpdateInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateInvoice>>,
+  TError,
+  { id: string; data: BodyType<InvoiceRequestUpdateInput> },
+  TContext
+> => {
+  const mutationKey = ["updateInvoice"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateInvoice>>,
+    { id: string; data: BodyType<InvoiceRequestUpdateInput> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return updateInvoice(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateInvoiceMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateInvoice>>
+>;
+export type UpdateInvoiceMutationBody = BodyType<InvoiceRequestUpdateInput>;
+export type UpdateInvoiceMutationError = ErrorType<void>;
+
+/**
+ * @summary Edit draft lines or correct a submitted request
+ */
+export const useUpdateInvoice = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateInvoice>>,
+    TError,
+    { id: string; data: BodyType<InvoiceRequestUpdateInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updateInvoice>>,
+  TError,
+  { id: string; data: BodyType<InvoiceRequestUpdateInput> },
+  TContext
+> => {
+  return useMutation(getUpdateInvoiceMutationOptions(options));
+};
+
+export const getSubmitInvoiceUrl = (id: string) => {
+  return `/api/invoices/${id}/submit`;
+};
+
+/**
+ * @summary Send request to accounting
+ */
+export const submitInvoice = async (
+  id: string,
+  options?: RequestInit,
+): Promise<InvoiceRequest> => {
+  return customFetch<InvoiceRequest>(getSubmitInvoiceUrl(id), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getSubmitInvoiceMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof submitInvoice>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof submitInvoice>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  const mutationKey = ["submitInvoice"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof submitInvoice>>,
+    { id: string }
+  > = (props) => {
+    const { id } = props ?? {};
+
+    return submitInvoice(id, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type SubmitInvoiceMutationResult = NonNullable<
+  Awaited<ReturnType<typeof submitInvoice>>
+>;
+
+export type SubmitInvoiceMutationError = ErrorType<void>;
+
+/**
+ * @summary Send request to accounting
+ */
+export const useSubmitInvoice = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof submitInvoice>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof submitInvoice>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  return useMutation(getSubmitInvoiceMutationOptions(options));
+};
+
+export const getCancelInvoiceUrl = (id: string) => {
+  return `/api/invoices/${id}/cancel`;
+};
+
+/**
+ * @summary Cancel request and return its deliveries to unbilled state
+ */
+export const cancelInvoice = async (
+  id: string,
+  invoiceCancelInput: InvoiceCancelInput,
+  options?: RequestInit,
+): Promise<InvoiceRequest> => {
+  return customFetch<InvoiceRequest>(getCancelInvoiceUrl(id), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(invoiceCancelInput),
+  });
+};
+
+export const getCancelInvoiceMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof cancelInvoice>>,
+    TError,
+    { id: string; data: BodyType<InvoiceCancelInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof cancelInvoice>>,
+  TError,
+  { id: string; data: BodyType<InvoiceCancelInput> },
+  TContext
+> => {
+  const mutationKey = ["cancelInvoice"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof cancelInvoice>>,
+    { id: string; data: BodyType<InvoiceCancelInput> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return cancelInvoice(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CancelInvoiceMutationResult = NonNullable<
+  Awaited<ReturnType<typeof cancelInvoice>>
+>;
+export type CancelInvoiceMutationBody = BodyType<InvoiceCancelInput>;
+export type CancelInvoiceMutationError = ErrorType<void>;
+
+/**
+ * @summary Cancel request and return its deliveries to unbilled state
+ */
+export const useCancelInvoice = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof cancelInvoice>>,
+    TError,
+    { id: string; data: BodyType<InvoiceCancelInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof cancelInvoice>>,
+  TError,
+  { id: string; data: BodyType<InvoiceCancelInput> },
+  TContext
+> => {
+  return useMutation(getCancelInvoiceMutationOptions(options));
+};
+
 export const getListOrdersUrl = (params?: ListOrdersParams) => {
   const normalizedParams = new URLSearchParams();
 
@@ -8739,7 +12506,11 @@ export const getDeleteOrderUrl = (id: string) => {
 };
 
 /**
- * @summary Delete an order (only if nothing has been shipped)
+ * Bot-created additional orders with a linked delivery can be deleted
+ * only before completion and before any act is uploaded. Their delivery
+ * is archived and detached from the order so its planning history remains.
+ * Other delivery-linked orders cannot be deleted.
+ * @summary Delete an order when it has no shipments or payments
  */
 export const deleteOrder = async (
   id: string,
@@ -8752,7 +12523,7 @@ export const deleteOrder = async (
 };
 
 export const getDeleteOrderMutationOptions = <
-  TError = ErrorType<unknown>,
+  TError = ErrorType<void>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -8793,13 +12564,13 @@ export type DeleteOrderMutationResult = NonNullable<
   Awaited<ReturnType<typeof deleteOrder>>
 >;
 
-export type DeleteOrderMutationError = ErrorType<unknown>;
+export type DeleteOrderMutationError = ErrorType<void>;
 
 /**
- * @summary Delete an order (only if nothing has been shipped)
+ * @summary Delete an order when it has no shipments or payments
  */
 export const useDeleteOrder = <
-  TError = ErrorType<unknown>,
+  TError = ErrorType<void>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -9091,7 +12862,7 @@ export const getCreateShipmentUrl = () => {
 };
 
 /**
- * @summary Create a shipment against a paid order; validates against remaining order quantities and creates "out" stock movements
+ * @summary Create a shipment against an unbilled unpaid order; validates remaining quantities and creates "out" stock movements
  */
 export const createShipment = async (
   createShipmentInput: CreateShipmentInput,
@@ -9150,7 +12921,7 @@ export type CreateShipmentMutationBody = BodyType<CreateShipmentInput>;
 export type CreateShipmentMutationError = ErrorType<void>;
 
 /**
- * @summary Create a shipment against a paid order; validates against remaining order quantities and creates "out" stock movements
+ * @summary Create a shipment against an unbilled unpaid order; validates remaining quantities and creates "out" stock movements
  */
 export const useCreateShipment = <
   TError = ErrorType<void>,
@@ -9566,7 +13337,7 @@ export const getGetDeliveryDashboardSummaryQueryKey = (
 
 export const getGetDeliveryDashboardSummaryQueryOptions = <
   TData = Awaited<ReturnType<typeof getDeliveryDashboardSummary>>,
-  TError = ErrorType<unknown>,
+  TError = ErrorType<ErrorResponse>,
 >(
   params?: GetDeliveryDashboardSummaryParams,
   options?: {
@@ -9598,7 +13369,7 @@ export const getGetDeliveryDashboardSummaryQueryOptions = <
 export type GetDeliveryDashboardSummaryQueryResult = NonNullable<
   Awaited<ReturnType<typeof getDeliveryDashboardSummary>>
 >;
-export type GetDeliveryDashboardSummaryQueryError = ErrorType<unknown>;
+export type GetDeliveryDashboardSummaryQueryError = ErrorType<ErrorResponse>;
 
 /**
  * @summary Get план-факт delivery statistics for a month
@@ -9606,7 +13377,7 @@ export type GetDeliveryDashboardSummaryQueryError = ErrorType<unknown>;
 
 export function useGetDeliveryDashboardSummary<
   TData = Awaited<ReturnType<typeof getDeliveryDashboardSummary>>,
-  TError = ErrorType<unknown>,
+  TError = ErrorType<ErrorResponse>,
 >(
   params?: GetDeliveryDashboardSummaryParams,
   options?: {

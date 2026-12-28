@@ -36,6 +36,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+import { SiteServiceModeSelect, siteServiceMode, type ServiceMode } from "@/components/site-service-mode";
+
 type FormState = {
   name: string;
   address: string;
@@ -45,9 +47,11 @@ type FormState = {
   clientId: string;
   manager: string;
   managerContact: string;
+  storeCode: string;
   director: string;
   project: string;
   driverUserId: string;
+  serviceMode: ServiceMode;
   deliveryType: string;
   features: string;
 };
@@ -85,10 +89,12 @@ export default function SiteDetail() {
         clientId: site.clientId ?? "",
         manager: site.manager,
         managerContact: site.managerContact,
+        storeCode: site.storeCode ?? "",
         director: site.director,
         project: site.project,
         driverUserId: site.driverUserId ?? "",
-        deliveryType: site.deliveryType,
+        serviceMode: siteServiceMode(site),
+        deliveryType: site.deliveryType ?? "",
         features: site.features,
       });
     }
@@ -151,9 +157,14 @@ export default function SiteDetail() {
       director: form.director,
       project: form.project,
       driverUserId: form.driverUserId || null,
-      deliveryType: form.deliveryType,
+      serviceMode: form.serviceMode,
     };
-    updateSite.mutate({ id: params.id, data: { ...values, features: form.features } });
+    const storeCode = form.storeCode.trim() || null;
+    const storeCodeChange =
+      storeCode !== (site.storeCode ?? null) ? { storeCode } : {};
+    // Пустой тип не отправляем: объект без типа можно сохранить, не стирая ничего.
+    const typeChange = form.deliveryType ? { deliveryType: form.deliveryType } : {};
+    updateSite.mutate({ id: params.id, data: { ...values, ...storeCodeChange, ...typeChange, features: form.features } });
   }
 
   if (isLoading || !site || !form) {
@@ -420,34 +431,39 @@ export default function SiteDetail() {
                 />
               </div>
               <div className="space-y-2">
-                <Label>Тип поставки</Label>
-                <Select
-                  value={form.deliveryType || "__none__"}
-                  onValueChange={(v) =>
-                    setForm({ ...form, deliveryType: v === "__none__" ? "" : v })
-                  }
+                <Label>Формат обслуживания</Label>
+                <SiteServiceModeSelect value={form.serviceMode} onChange={serviceMode => setForm({ ...form, serviceMode })} disabled={!canEditSites} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="deliveryType">Тип поставки</Label>
+                <select
+                  id="deliveryType"
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50"
+                  value={form.deliveryType ?? ""}
                   disabled={!canEditSites}
+                  onChange={(event) => {
+                    const deliveryType = event.target.value;
+                    setForm((current) => current && { ...current, deliveryType });
+                  }}
+                  data-testid="select-site-delivery-type"
                 >
-                  <SelectTrigger data-testid="select-site-delivery-type">
-                    <SelectValue placeholder="Выберите из справочника" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">Не указан</SelectItem>
-                    {form.deliveryType &&
-                      !(deliveryTypes ?? []).some(
-                        (t) => t.name === form.deliveryType,
-                      ) && (
-                        <SelectItem value={form.deliveryType}>
-                          {form.deliveryType} (нет в справочнике)
-                        </SelectItem>
-                      )}
-                    {(deliveryTypes ?? []).map((t) => (
-                      <SelectItem key={t.id} value={t.name}>
-                        {t.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  <option value="" disabled>Не указан</option>
+                  {(deliveryTypes ?? []).map((type) => (
+                    <option key={type.id} value={type.name}>{type.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="storeCode">Код магазина</Label>
+                <Input
+                  id="storeCode"
+                  disabled={!canEditSites}
+                  value={form.storeCode}
+                  maxLength={64}
+                  placeholder="Например, 1234"
+                  onChange={(e) => setForm({ ...form, storeCode: e.target.value })}
+                  data-testid="input-site-store-code"
+                />
               </div>
             </div>
             <div className="space-y-2">

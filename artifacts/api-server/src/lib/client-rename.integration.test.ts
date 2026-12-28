@@ -9,6 +9,7 @@ import { getTableConfig } from "drizzle-orm/pg-core";
 import {
   appUsersTable,
   canonicalClientNameSql,
+  normalizeClientNameWhitespace,
   clientsTable,
   db,
   deliveryTypesTable,
@@ -35,6 +36,49 @@ const actor: AuthenticatedAppUser = {
   createdAt: new Date(),
   updatedAt: new Date(),
 };
+
+test("client hidden-control policy rejects create and rename without changing clients or links", async () => {
+  const ranges = [
+    [0xad, 0xad], [0x34f, 0x34f], [0x61c, 0x61c], [0x180e, 0x180e],
+    [0x200e, 0x200f], [0x202a, 0x202e], [0x2061, 0x2064],
+    [0x2066, 0x206f], [0xfe00, 0xfe0f], [0xe0100, 0xe01ef],
+  ];
+  const beforeClient = await db.select().from(clientsTable).where(eq(clientsTable.id, clientId));
+  const beforeSite = await db.select().from(sitesTable).where(eq(sitesTable.id, siteId));
+  for (const [start, end] of ranges) {
+    for (const code of new Set([start, end])) {
+      for (const method of ["POST", "PATCH"]) {
+        const response = await fetch(`${baseUrl}/clients${method === "PATCH" ? `/${clientId}` : ""}`, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: `Клиент${String.fromCodePoint(code)}` }),
+        });
+        assert.equal(response.status, 400);
+        const body = await response.json() as { error: string };
+        assert.ok(body.error.includes(`U+${code.toString(16).toUpperCase().padStart(4, "0")}`));
+      }
+    }
+  }
+  assert.deepEqual(await db.select().from(clientsTable).where(eq(clientsTable.id, clientId)), beforeClient);
+  assert.deepEqual(await db.select().from(sitesTable).where(eq(sitesTable.id, siteId)), beforeSite);
+  for (const suffix of ["Cafe\u0301", "العربية", "עברית", "कंपनी", "公司", "😀", "A\u180bB"]) {
+    const name = `${randomUUID()} ${suffix}`;
+    const response = await fetch(`${baseUrl}/clients`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    assert.equal(response.status, 201);
+    const created = await response.json() as { id: string; name: string };
+    createdClientIds.push(created.id);
+    assert.equal(created.name, name);
+    const renamed = await fetch(`${baseUrl}/clients/${created.id}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: `${name} новый` }),
+    });
+    assert.equal(renamed.status, 200);
+    assert.equal((await renamed.json() as { name: string }).name, `${name} новый`);
+  }
+});
 
 const app = express();
 const observedBulkImportLogs: Array<Record<string, unknown>> = [];
@@ -79,13 +123,74 @@ let observedBulkLookupQueries:
       writes: number;
     }
   | undefined;
-let failNextBulkClientsLookup = false;
-let failNextBulkDeliveryTypesLookup = false;
-let failNextBulkTradeNamesLookup = false;
+type InjectableLookupTable = "clients" | "trade_names" | "delivery_types";
+const LOOKUP_SELECT_PATTERNS: Record<InjectableLookupTable, RegExp> = {
+  clients: /^\s*select\b[\s\S]*\bfrom\s+"?clients"?\b/i,
+  trade_names: /^\s*select\b[\s\S]*\bfrom\s+"?trade_names"?\b/i,
+  delivery_types: /^\s*select\b[\s\S]*\bfrom\s+"?delivery_types"?\b/i,
+};
+let pendingLookupSelectFailure:
+  | { table: InjectableLookupTable; remainingPasses: number; fired: boolean }
+  | undefined;
+
+/**
+ * Makes the next SELECT from `table` fail exactly once while `run` executes.
+ * `passes` lets that many earlier SELECTs from the same table succeed first,
+ * so a later lookup batch can be failed after the first one has completed.
+ * The injection disarms itself as soon as it fires and is always cleared in
+ * `finally`, so an unused injection can never leak into a neighbouring test.
+ * After a successful `run` it also asserts the injection actually fired.
+ */
+async function withNextLookupSelectFailure<T>(
+  table: InjectableLookupTable,
+  run: () => Promise<T>,
+  passes = 0,
+): Promise<T> {
+  assert.equal(
+    pendingLookupSelectFailure,
+    undefined,
+    "another lookup failure injection is still armed",
+  );
+  const injection = { table, remainingPasses: passes, fired: false };
+  pendingLookupSelectFailure = injection;
+  try {
+    const result = await run();
+    assert.ok(injection.fired, `expected a SELECT from ${table} to fail`);
+    return result;
+  } finally {
+    if (pendingLookupSelectFailure === injection) {
+      pendingLookupSelectFailure = undefined;
+    }
+  }
+}
+
+function consumeLookupSelectFailure(text: string): string | undefined {
+  const injection = pendingLookupSelectFailure;
+  if (!injection || !LOOKUP_SELECT_PATTERNS[injection.table].test(text)) {
+    return undefined;
+  }
+  if (injection.remainingPasses > 0) {
+    injection.remainingPasses -= 1;
+    return undefined;
+  }
+  pendingLookupSelectFailure = undefined;
+  injection.fired = true;
+  return `SELECT * FROM injected_missing_${injection.table}_lookup`;
+}
+
+let failSecondBulkClientsLookup:
+  | { attempted: number; completed: number }
+  | undefined;
 const instrumentedPoolClients = new WeakSet<object>();
 let pauseNextSiteInsert:
   | {
-      inserted: () => void;
+      inserted: (pid: number) => void;
+      release: Promise<void>;
+    }
+  | undefined;
+let pauseNextSiteUpdate:
+  | {
+      updated: (pid: number) => void;
       release: Promise<void>;
     }
   | undefined;
@@ -106,6 +211,7 @@ function bulkSiteItem(
     manager: "Тестовый менеджер bulk",
     director: "Тестовый руководитель bulk",
     project: "Тестовый проект bulk",
+    deliveryType: "коробочка",
     ...overrides,
   };
 }
@@ -149,18 +255,24 @@ pool.on("acquire", (client) => {
       observedBulkLookupQueries.clients += 1;
     }
     if (
-      failNextBulkClientsLookup &&
+      failSecondBulkClientsLookup &&
       /^\s*select\b[\s\S]*\bfrom\s+"?clients"?\b/i.test(text)
     ) {
-      failNextBulkClientsLookup = false;
-      const failingQuery =
-        typeof query === "object" && query !== null
-          ? {
-              ...query,
-              text: "SELECT * FROM injected_missing_clients_lookup",
-            }
-          : "SELECT * FROM injected_missing_clients_lookup";
-      return Reflect.apply(originalQuery, client, [failingQuery, ...args]);
+      const failure = failSecondBulkClientsLookup;
+      failure.attempted += 1;
+      if (failure.attempted === 2) {
+        const failingQuery =
+          typeof query === "object" && query !== null
+            ? { ...query, text: "SELECT * FROM injected_missing_second_clients_lookup" }
+            : "SELECT * FROM injected_missing_second_clients_lookup";
+        return Reflect.apply(originalQuery, client, [failingQuery, ...args]);
+      }
+      return Promise.resolve(
+        Reflect.apply(originalQuery, client, [query, ...args]),
+      ).then((result) => {
+        failure.completed += 1;
+        return result;
+      });
     }
     if (
       observedBulkLookupQueries &&
@@ -169,37 +281,17 @@ pool.on("acquire", (client) => {
       observedBulkLookupQueries.tradeNames += 1;
     }
     if (
-      failNextBulkTradeNamesLookup &&
-      /^\s*select\b[\s\S]*\bfrom\s+"?trade_names"?\b/i.test(text)
-    ) {
-      failNextBulkTradeNamesLookup = false;
-      const failingQuery =
-        typeof query === "object" && query !== null
-          ? {
-              ...query,
-              text: "SELECT * FROM injected_missing_trade_names_lookup",
-            }
-          : "SELECT * FROM injected_missing_trade_names_lookup";
-      return Reflect.apply(originalQuery, client, [failingQuery, ...args]);
-    }
-    if (
       observedBulkLookupQueries &&
       /^\s*select\b[\s\S]*\bfrom\s+"?delivery_types"?\b/i.test(text)
     ) {
       observedBulkLookupQueries.deliveryTypes += 1;
     }
-    if (
-      failNextBulkDeliveryTypesLookup &&
-      /^\s*select\b[\s\S]*\bfrom\s+"?delivery_types"?\b/i.test(text)
-    ) {
-      failNextBulkDeliveryTypesLookup = false;
+    const injectedLookupFailure = consumeLookupSelectFailure(text);
+    if (injectedLookupFailure) {
       const failingQuery =
         typeof query === "object" && query !== null
-          ? {
-              ...query,
-              text: "SELECT * FROM injected_missing_delivery_types_lookup",
-            }
-          : "SELECT * FROM injected_missing_delivery_types_lookup";
+          ? { ...query, text: injectedLookupFailure }
+          : injectedLookupFailure;
       return Reflect.apply(originalQuery, client, [failingQuery, ...args]);
     }
     if (
@@ -229,7 +321,27 @@ pool.on("acquire", (client) => {
       return Promise.resolve(
         Reflect.apply(originalQuery, client, [query, ...args]),
       ).then(async (result) => {
-        pause.inserted();
+        const backend = await Reflect.apply(originalQuery, client, [
+          "SELECT pg_backend_pid() AS pid",
+        ]);
+        pause.inserted(backend.rows[0].pid);
+        await pause.release;
+        return result;
+      });
+    }
+    if (
+      pauseNextSiteUpdate &&
+      /^\s*update\s+"?sites"?\b/i.test(text)
+    ) {
+      const pause = pauseNextSiteUpdate;
+      pauseNextSiteUpdate = undefined;
+      return Promise.resolve(
+        Reflect.apply(originalQuery, client, [query, ...args]),
+      ).then(async (result) => {
+        const backend = await Reflect.apply(originalQuery, client, [
+          "SELECT pg_backend_pid() AS pid",
+        ]);
+        pause.updated(backend.rows[0].pid);
         await pause.release;
         return result;
       });
@@ -257,6 +369,7 @@ async function waitForBlockedTableLock(
   ) => Promise<{ rows: Array<{ pid: number }> }>,
   tableName: string,
   excludedPid?: number,
+  blockingPid?: number,
 ): Promise<number> {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const result = await query(
@@ -268,9 +381,10 @@ async function waitForBlockedTableLock(
           AND lock.mode = 'ShareRowExclusiveLock'
           AND lock.granted = false
           AND ($2::int IS NULL OR lock.pid <> $2)
+          AND ($3::int IS NULL OR $3 = ANY(pg_blocking_pids(lock.pid)))
         LIMIT 1
       `,
-      [tableName, excludedPid ?? null],
+      [tableName, excludedPid ?? null, blockingPid ?? null],
     );
     const pid = result.rows[0]?.pid;
     if (pid !== undefined) return pid;
@@ -307,6 +421,7 @@ before(async () => {
       manager: "Тестовый менеджер",
       director: "Тестовый руководитель",
       project: "Тестовый проект",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   siteId = site.id;
@@ -620,6 +735,7 @@ test("creating a site derives its display name from clientId", async () => {
       manager: "Тестовый менеджер",
       director: "Тестовый руководитель",
       project: "Тестовый проект",
+      deliveryType: "коробочка",
     }),
   });
   assert.equal(response.status, 201);
@@ -633,7 +749,7 @@ test("creating a site derives its display name from clientId", async () => {
   assert.equal(created.clientId, clientId);
 });
 
-test("site creation permissions allow only admins and logisticians with sites access", async () => {
+test("site creation permissions allow admins, logisticians and managers with sites access", async () => {
   const originalRole = actor.role;
   const originalEditableSections = actor.editableSections;
   const validBody = (name: string) => ({
@@ -645,6 +761,7 @@ test("site creation permissions allow only admins and logisticians with sites ac
     manager: "Тестовый менеджер прав создания",
     director: "Тестовый руководитель прав создания",
     project: "Тестовый проект прав создания",
+    deliveryType: "коробочка",
   });
 
   try {
@@ -699,7 +816,8 @@ test("site creation permissions allow only admins and logisticians with sites ac
       headers: { "content-type": "application/json" },
       body: JSON.stringify(validBody(`Объект менеджера ${randomUUID()}`)),
     });
-    assert.equal(managerResponse.status, 403);
+    assert.equal(managerResponse.status, 201);
+    createdSiteIds.push(((await managerResponse.json()) as { id: string }).id);
 
     actor.role = "driver";
     const driverResponse = await fetch(`${baseUrl}/sites`, {
@@ -745,6 +863,7 @@ test("site creation returns 400 without a partial insert when its driver is dele
         manager: "Менеджер неудачного создания",
         director: "Руководитель неудачного создания",
         project: "Проект неудачного создания",
+        deliveryType: "коробочка",
         driverUserId: driver.id,
       }),
     });
@@ -806,6 +925,7 @@ test("site update returns 400 without partial changes when its driver is deleted
       manager: "Менеджер до гонки",
       director: "Руководитель до гонки",
       project: "Проект до гонки",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(site.id);
@@ -876,6 +996,7 @@ test("site creation rejects a legacy client name without clientId", async () => 
       manager: "Тестовый менеджер",
       director: "Тестовый руководитель",
       project: "Тестовый проект",
+      deliveryType: "коробочка",
     }),
   });
   assert.equal(response.status, 400);
@@ -911,6 +1032,7 @@ test("bulk site import rejects a missing clientId without partial writes", async
           manager: "Тестовый менеджер",
           director: "Тестовый руководитель",
           project: "Тестовый проект",
+          deliveryType: "коробочка",
         },
         {
           name: `Неверная строка импорта ${randomUUID()}`,
@@ -919,6 +1041,7 @@ test("bulk site import rejects a missing clientId without partial writes", async
           manager: "Тестовый менеджер",
           director: "Тестовый руководитель",
           project: "Тестовый проект",
+          deliveryType: "коробочка",
         },
       ],
     }),
@@ -972,6 +1095,30 @@ test("bulk site import logs a reference-data validation failure without partial 
   assert.deepEqual(persistedSites, []);
 });
 
+test("an unused lookup failure injection is cleared and cannot leak into later queries", async () => {
+  for (const table of ["clients", "trade_names", "delivery_types"] as const) {
+    await assert.rejects(
+      withNextLookupSelectFailure(table, async () => {
+        throw new Error("scenario aborted before the lookup ran");
+      }),
+      /scenario aborted before the lookup ran/,
+    );
+    assert.equal(pendingLookupSelectFailure, undefined);
+  }
+
+  const rows = await db
+    .select({ id: clientsTable.id })
+    .from(clientsTable)
+    .where(eq(clientsTable.id, clientId));
+  assert.deepEqual(rows, [{ id: clientId }]);
+
+  await assert.rejects(
+    withNextLookupSelectFailure("trade_names", async () => undefined),
+    /expected a SELECT from trade_names to fail/,
+  );
+  assert.equal(pendingLookupSelectFailure, undefined);
+});
+
 test("bulk site import logs a database reference lookup failure without creating or updating sites", async () => {
   const existingSiteName = `Объект до сбоя чтения справочника ${randomUUID()}`;
   const newSiteName = `Новый объект при сбое чтения справочника ${randomUUID()}`;
@@ -987,6 +1134,7 @@ test("bulk site import logs a database reference lookup failure without creating
       manager: "Менеджер до сбоя",
       director: "Руководитель до сбоя",
       project: "Проект до сбоя",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(existingSite.id);
@@ -1000,24 +1148,21 @@ test("bulk site import logs a database reference lookup failure without creating
   ];
 
   beginBulkImportLogCapture();
-  failNextBulkTradeNamesLookup = true;
-  try {
-    const response = await fetch(`${baseUrl}/sites/bulk`, {
+  const response = await withNextLookupSelectFailure("trade_names", () =>
+    fetch(`${baseUrl}/sites/bulk`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ items }),
-    });
+    }),
+  );
 
-    assert.equal(response.status, 500);
-    assertBulkImportLog({
-      rowCount: items.length,
-      writeBatchCount: 0,
-      writeDurationMs: 0,
-      succeeded: 0,
-    });
-  } finally {
-    failNextBulkTradeNamesLookup = false;
-  }
+  assert.equal(response.status, 500);
+  assertBulkImportLog({
+  rowCount: items.length,
+  writeBatchCount: 0,
+  writeDurationMs: 0,
+  succeeded: 0,
+  });
 
   const persistedSites = await db
     .select({ name: sitesTable.name, address: sitesTable.address })
@@ -1043,6 +1188,7 @@ test("bulk site import logs a client lookup failure without creating or updating
       manager: "Менеджер до сбоя чтения клиентов",
       director: "Руководитель до сбоя чтения клиентов",
       project: "Проект до сбоя чтения клиентов",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(existingSite.id);
@@ -1055,23 +1201,20 @@ test("bulk site import logs a client lookup failure without creating or updating
   ];
 
   beginBulkImportLogCapture();
-  failNextBulkClientsLookup = true;
-  try {
-    const response = await fetch(`${baseUrl}/sites/bulk`, {
+  const response = await withNextLookupSelectFailure("clients", () =>
+    fetch(`${baseUrl}/sites/bulk`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ items }),
-    });
+    }),
+  );
 
-    assert.equal(response.status, 500);
-    assertBulkImportLog({
-      rowCount: items.length,
-      writeBatchCount: 0,
-      succeeded: 0,
-    });
-  } finally {
-    failNextBulkClientsLookup = false;
-  }
+  assert.equal(response.status, 500);
+  assertBulkImportLog({
+  rowCount: items.length,
+  writeBatchCount: 0,
+  succeeded: 0,
+  });
 
   const persistedSites = await db
     .select({ name: sitesTable.name, address: sitesTable.address })
@@ -1080,6 +1223,82 @@ test("bulk site import logs a client lookup failure without creating or updating
   assert.deepEqual(persistedSites, [
     { name: existingSiteName, address: originalAddress },
   ]);
+});
+
+test("bulk site import logs a second client batch failure without partial updates or inserts", async () => {
+  const clients = Array.from({ length: 101 }, (_, index) => ({
+    id: randomUUID(),
+    name: `Клиент второго пакета ${index} ${randomUUID()}`,
+  }));
+  const names = clients.map((_, index) => `Объект второго пакета ${index} ${randomUUID()}`);
+  const clientIds = clients.map((client) => client.id);
+  await db.insert(clientsTable).values(clients);
+  createdClientIds.push(...clientIds);
+
+  try {
+    // Both lookup batches contain an existing object; all other rows would be new.
+    const existing = await db.insert(sitesTable).values([0, 100].map((index) => ({
+      name: names[index],
+      address: `Исходный адрес ${index}`,
+      clientId: clients[index].id,
+      client: clients[index].name,
+      branch: "Исходный куст",
+      manager: "Исходный менеджер",
+      director: "Исходный руководитель",
+      project: "Исходный проект",
+      deliveryType: "коробочка",
+    }))).returning();
+    createdSiteIds.push(...existing.map((site) => site.id));
+    const items = clients.map((client, index) => {
+      const site = existing.find((candidate) => candidate.name === names[index]);
+      return bulkSiteItem(names[index], {
+        ...(site ? { id: site.id } : {}),
+        clientId: client.id,
+        address: `Изменённый адрес ${index}`,
+      });
+    });
+    assert.equal(new Set(items.map((item) => item.clientId)).size, 101);
+
+    const failure = { attempted: 0, completed: 0 };
+    const queries = {
+      clients: 0, tradeNames: 0, deliveryTypes: 0,
+      sites: 0, users: 0, writes: 0,
+    };
+    observedBulkLookupQueries = queries;
+    failSecondBulkClientsLookup = failure;
+    beginBulkImportLogCapture();
+    try {
+      const response = await fetch(`${baseUrl}/sites/bulk`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ items }),
+      });
+      assert.equal(response.status, 500);
+      assert.deepEqual(failure, { attempted: 2, completed: 1 });
+      assert.equal(queries.clients, 2);
+      assert.equal(queries.writes, 0);
+      assertBulkImportLog({
+        rowCount: items.length,
+        writeBatchCount: 0,
+        succeeded: 0,
+      });
+    } finally {
+      failSecondBulkClientsLookup = undefined;
+      observedBulkLookupQueries = undefined;
+      observedBulkImportLogs.length = 0;
+    }
+
+    // Compare every stored field, not just address, and reject any extra new rows.
+    const persisted = await db.select().from(sitesTable)
+      .where(inArray(sitesTable.name, names));
+    assert.deepEqual(
+      persisted.sort((a, b) => a.id.localeCompare(b.id)),
+      existing.sort((a, b) => a.id.localeCompare(b.id)),
+    );
+  } finally {
+    await db.delete(sitesTable).where(inArray(sitesTable.name, names));
+    await db.delete(clientsTable).where(inArray(clientsTable.id, clientIds));
+  }
 });
 
 test("bulk site import logs a delivery type lookup failure after reading trade names", async () => {
@@ -1099,6 +1318,7 @@ test("bulk site import logs a delivery type lookup failure after reading trade n
       manager: "Менеджер до сбоя чтения типов поставки",
       director: "Руководитель до сбоя чтения типов поставки",
       project: "Проект до сбоя чтения типов поставки",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(existingSite.id);
@@ -1121,13 +1341,14 @@ test("bulk site import logs a delivery type lookup failure after reading trade n
     writes: 0,
   };
   beginBulkImportLogCapture();
-  failNextBulkDeliveryTypesLookup = true;
   try {
-    const response = await fetch(`${baseUrl}/sites/bulk`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ items }),
-    });
+    const response = await withNextLookupSelectFailure("delivery_types", () =>
+      fetch(`${baseUrl}/sites/bulk`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ items }),
+      }),
+    );
 
     assert.equal(response.status, 500);
     assertBulkImportLog({
@@ -1140,7 +1361,6 @@ test("bulk site import logs a delivery type lookup failure after reading trade n
     assert.equal(observedBulkLookupQueries.deliveryTypes, 1);
     assert.equal(observedBulkLookupQueries.writes, 0);
   } finally {
-    failNextBulkDeliveryTypesLookup = false;
     observedBulkLookupQueries = undefined;
     await db
       .delete(tradeNamesTable)
@@ -1154,6 +1374,94 @@ test("bulk site import logs a delivery type lookup failure after reading trade n
   assert.deepEqual(persistedSites, [
     { name: existingSiteName, address: originalAddress },
   ]);
+});
+
+test("bulk site import logs a second delivery type batch failure without partial updates or inserts", async () => {
+  const suffix = randomUUID();
+  const deliveryTypes = Array.from(
+    { length: 101 },
+    (_, index) => `Тип поставки второго пакета ${index} ${suffix}`,
+  );
+  const names = deliveryTypes.map(
+    (_, index) => `Объект второго пакета типов поставки ${index} ${suffix}`,
+  );
+  await db
+    .insert(deliveryTypesTable)
+    .values(deliveryTypes.map((name) => ({ name })));
+
+  try {
+    // Both lookup batches contain an existing object; all other rows would be new.
+    const existing = await db
+      .insert(sitesTable)
+      .values(
+        [0, 100].map((index) => ({
+          name: names[index],
+          address: `Исходный адрес ${index}`,
+          clientId,
+          client: initialClientName,
+          branch: "Исходный куст",
+          manager: "Исходный менеджер",
+          director: "Исходный руководитель",
+          project: "Исходный проект",
+        })),
+      )
+      .returning();
+    createdSiteIds.push(...existing.map((site) => site.id));
+    const items = names.map((name, index) => {
+      const site = existing.find((candidate) => candidate.name === name);
+      return bulkSiteItem(name, {
+        ...(site ? { id: site.id } : {}),
+        address: `Изменённый адрес ${index}`,
+        deliveryType: deliveryTypes[index],
+      });
+    });
+    assert.ok(items.length > 100);
+    assert.equal(new Set(items.map((item) => item.deliveryType)).size, 101);
+
+    const queries = {
+      clients: 0, tradeNames: 0, deliveryTypes: 0,
+      sites: 0, users: 0, writes: 0,
+    };
+    observedBulkLookupQueries = queries;
+    beginBulkImportLogCapture();
+    try {
+      const response = await withNextLookupSelectFailure(
+        "delivery_types",
+        () =>
+          fetch(`${baseUrl}/sites/bulk`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ items }),
+          }),
+        1,
+      );
+      assert.equal(response.status, 500);
+      assert.equal(queries.deliveryTypes, 2);
+      assert.equal(queries.writes, 0);
+      assertBulkImportLog({
+        rowCount: items.length,
+        writeBatchCount: 0,
+        writeDurationMs: 0,
+        succeeded: 0,
+      });
+    } finally {
+      observedBulkLookupQueries = undefined;
+      observedBulkImportLogs.length = 0;
+    }
+
+    // Compare every stored field, not just address, and reject any extra new rows.
+    const persisted = await db.select().from(sitesTable)
+      .where(inArray(sitesTable.name, names));
+    assert.deepEqual(
+      persisted.sort((a, b) => a.id.localeCompare(b.id)),
+      existing.sort((a, b) => a.id.localeCompare(b.id)),
+    );
+  } finally {
+    await db.delete(sitesTable).where(inArray(sitesTable.name, names));
+    await db
+      .delete(deliveryTypesTable)
+      .where(inArray(deliveryTypesTable.name, deliveryTypes));
+  }
 });
 
 test("bulk site import logs an unknown delivery type without partial writes", async () => {
@@ -1208,6 +1516,7 @@ test("bulk site import renames strictly by id without creating a duplicate and p
       manager: "Старый менеджер",
       director: "Старый руководитель",
       project: "Старый проект",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(existing.id);
@@ -1300,6 +1609,7 @@ test("bulk site import returns conflict on rename to another site's name and rol
         manager: "Исходный менеджер",
         director: "Исходный руководитель",
         project: "Исходный проект",
+        deliveryType: "коробочка",
       })),
     )
     .returning({ id: sitesTable.id, name: sitesTable.name });
@@ -1342,6 +1652,7 @@ test("bulk site import rejects an explicit and name-only row targeting the same 
       manager: "Исходный менеджер",
       director: "Исходный руководитель",
       project: "Исходный проект",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(existing.id);
@@ -1389,6 +1700,7 @@ test("bulk site import resolves name-only rows against the pre-write snapshot", 
       manager: "Исходный менеджер",
       director: "Исходный руководитель",
       project: "Исходный проект",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(existing.id);
@@ -1470,6 +1782,7 @@ test("bulk site import resolves repeated and different driver names in one query
           manager: "Тестовый менеджер",
           director: "Тестовый руководитель",
           project: "Тестовый проект",
+          deliveryType: "коробочка",
           ...(assignedDriverIds[index]
             ? { driverUserId: assignedDriverIds[index] }
             : {}),
@@ -1501,6 +1814,58 @@ test("bulk site import resolves repeated and different driver names in one query
     );
   } finally {
     observedBulkLookupQueries = undefined;
+  }
+});
+
+test("bulk site import accepts legacy viewer with isDriver=true and rejects ordinary viewer", async () => {
+  const viewers = await db.insert(appUsersTable).values(
+    [true, false].map((isDriver) => ({
+      clerkUserId: `test-legacy-viewer-${randomUUID()}`,
+      email: `test-legacy-viewer-${randomUUID()}@example.test`,
+      name: `Legacy viewer ${isDriver} ${randomUUID()}`,
+      role: "viewer" as const,
+      isDriver,
+    })),
+  ).returning();
+  createdUserIds.push(...viewers.map((user) => user.id));
+  const siteNames = [
+    `Объект legacy-водителя ${randomUUID()}`,
+    `Объект обычного viewer ${randomUUID()}`,
+  ];
+  try {
+    for (const [index, viewer] of viewers.entries()) {
+      const response = await fetch(`${baseUrl}/sites/bulk`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          items: [bulkSiteItem(siteNames[index], { driverUserId: viewer.id })],
+        }),
+      });
+      if (viewer.isDriver) {
+        assert.equal(response.status, 201);
+        const body = await response.json() as Array<{
+          id: string; name: string; driverUserId: string; driver: string;
+        }>;
+        assert.equal(body.length, 1);
+        createdSiteIds.push(body[0].id);
+        assert.equal(body[0].name, siteNames[index]);
+        assert.equal(body[0].driverUserId, viewer.id);
+        assert.equal(body[0].driver, viewer.name);
+        const [persisted] = await db.select().from(sitesTable)
+          .where(eq(sitesTable.id, body[0].id));
+        assert.equal(persisted.driverUserId, viewer.id);
+      } else {
+        assert.equal(response.status, 400);
+        assert.deepEqual(await response.json(), {
+          error: "Один или несколько пользователей не являются водителями",
+        });
+        const rows = await db.select().from(sitesTable)
+          .where(eq(sitesTable.name, siteNames[index]));
+        assert.equal(rows.length, 0);
+      }
+    }
+  } finally {
+    await db.delete(sitesTable).where(inArray(sitesTable.name, siteNames));
   }
 });
 
@@ -1586,6 +1951,7 @@ test("bulk site import returns 400 and rolls back all writes when its driver is 
       manager: "Менеджер до неудачного импорта",
       director: "Руководитель до неудачного импорта",
       project: "Проект до неудачного импорта",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(existingSite.id);
@@ -1610,6 +1976,7 @@ test("bulk site import returns 400 and rolls back all writes when its driver is 
     manager: "Менеджер импорта",
     director: "Руководитель импорта",
     project: "Проект импорта",
+    deliveryType: "коробочка",
     ...(name === invalidDriverSiteName ? { driverUserId: driver.id } : {}),
   }));
 
@@ -1620,6 +1987,7 @@ test("bulk site import returns 400 and rolls back all writes when its driver is 
     await blocker.query("BEGIN");
     await blocker.query("LOCK TABLE clients IN ACCESS EXCLUSIVE MODE");
 
+    beginBulkImportLogCapture();
     importRequest = fetch(`${baseUrl}/sites/bulk`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -1643,6 +2011,10 @@ test("bulk site import returns 400 and rolls back all writes when its driver is 
     assert.equal(response.status, 400);
     assert.deepEqual(await response.json(), {
       error: "Один или несколько пользователей не являются водителями",
+    });
+    assertBulkImportLog({
+      rowCount: items.length,
+      succeeded: 0,
     });
 
     const persistedImportedSites = await db
@@ -1687,6 +2059,7 @@ test("bulk site import keeps input order with a repeated client and mixed insert
       manager: "Старый менеджер",
       director: "Старый руководитель",
       project: "Старый проект",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(existingSite.id);
@@ -1700,6 +2073,7 @@ test("bulk site import keeps input order with a repeated client and mixed insert
       manager: "Менеджер нового объекта",
       director: "Руководитель нового объекта",
       project: "Проект нового объекта",
+      deliveryType: "коробочка",
     },
     {
       name: existingSiteName,
@@ -1709,6 +2083,7 @@ test("bulk site import keeps input order with a repeated client and mixed insert
       manager: "Обновлённый менеджер",
       director: "Обновлённый руководитель",
       project: "Обновлённый проект",
+      deliveryType: "коробочка",
     },
   ];
   beginBulkImportLogCapture();
@@ -1805,6 +2180,7 @@ test("bulk site import resolves reference data and writes rows in bounded batche
         manager: "Старый менеджер",
         director: "Старый руководитель",
         project: "Старый проект",
+        deliveryType: "коробочка",
       })),
     )
     .returning({ id: sitesTable.id });
@@ -1935,6 +2311,7 @@ test("bulk site import rolls back an earlier insert when a later database write 
           manager: "Тестовый менеджер",
           director: "Тестовый руководитель",
           project: "Тестовый проект",
+          deliveryType: "коробочка",
         })),
       }),
     });
@@ -2017,6 +2394,7 @@ test("bulk site import rolls back writes when response preparation fails", async
             manager: "Тестовый менеджер",
             director: "Тестовый руководитель",
             project: "Тестовый проект",
+            deliveryType: "коробочка",
             driverUserId: driver.id,
           },
         ],
@@ -2165,6 +2543,7 @@ test("bulk site import restores an updated site when response preparation fails"
             managerContact: "Новый контакт после импорта",
             director: "Новый руководитель после импорта",
             project: "Новый проект после импорта",
+            deliveryType: "коробочка",
             driverUserId: driver.id,
           },
         ],
@@ -2322,6 +2701,7 @@ test("bulk site import rolls back an earlier update when a later database write 
             managerContact: "Новый контакт",
             director: "Новый руководитель",
             project: "Новый проект",
+            deliveryType: "коробочка",
           },
           ...fillerSiteNames.map((name) => ({
             name,
@@ -2331,6 +2711,7 @@ test("bulk site import rolls back an earlier update when a later database write 
             manager: "Промежуточный менеджер",
             director: "Промежуточный руководитель",
             project: "Промежуточный проект",
+            deliveryType: "коробочка",
           })),
           {
             name: failingSiteName,
@@ -2340,6 +2721,7 @@ test("bulk site import rolls back an earlier update when a later database write 
             manager: "Тестовый менеджер",
             director: "Тестовый руководитель",
             project: "Тестовый проект",
+            deliveryType: "коробочка",
           },
         ],
       }),
@@ -2446,6 +2828,7 @@ test("bulk site import rolls back an earlier insert when a later update fails", 
             manager: "Менеджер нового объекта",
             director: "Руководитель нового объекта",
             project: "Проект нового объекта",
+            deliveryType: "коробочка",
           },
           {
             name: existingSiteName,
@@ -2456,6 +2839,7 @@ test("bulk site import rolls back an earlier insert when a later update fails", 
             managerContact: "Новый контакт",
             director: "Новый руководитель",
             project: "Новый проект",
+            deliveryType: "коробочка",
           },
         ],
       }),
@@ -2616,15 +3000,60 @@ test("client unique index rejects direct inserts hidden by zero-width formatting
         name: `Индекс ${invisible}zerowidth клиент ${suffix}`,
       }),
       (error: unknown) => {
-        assert.ok(
-          [
-            "clients_name_unicode_normalized_uq",
-            "clients_name_invisible_normalized_uq",
-          ].includes(findPostgresConstraint(error) ?? ""),
-        );
+        assert.equal(findPostgresConstraint(error), "clients_name_invisible_normalized_uq");
         return true;
       },
     );
+  }
+});
+
+test("client unique index rejects mixed invisible characters and Unicode whitespace on direct insert and update", async () => {
+  const suffix = randomUUID();
+  const [first, second] = await db.insert(clientsTable).values([
+    { name: `Смешанный клиент ${suffix}` },
+    { name: `Другой клиент ${suffix}` },
+  ]).returning({ id: clientsTable.id });
+  createdClientIds.push(first.id, second.id);
+
+  const matchingName = `\uFEFFсме\u200B\u200Cш\u200D\u2060Анный\u00A0\u2003клиент\u202F${suffix}\uFEFF`;
+  await assert.rejects(
+    db.insert(clientsTable).values({ name: matchingName }),
+    (error: unknown) => {
+      assert.equal(findPostgresConstraint(error), "clients_name_invisible_normalized_uq");
+      return true;
+    },
+  );
+  await assert.rejects(
+    db.update(clientsTable).set({ name: matchingName }).where(eq(clientsTable.id, second.id)),
+    (error: unknown) => {
+      assert.equal(findPostgresConstraint(error), "clients_name_invisible_normalized_uq");
+      return true;
+    },
+  );
+});
+
+test("client create and rename return 409 for mixed invisible characters and Unicode whitespace", async () => {
+  const suffix = randomUUID();
+  const [first, second] = await db.insert(clientsTable).values([
+    { name: `Смешанный клиент ${suffix}` },
+    { name: `Другой клиент ${suffix}` },
+  ]).returning({ id: clientsTable.id });
+  createdClientIds.push(first.id, second.id);
+  const matchingName = `\uFEFFсме\u200B\u200Cш\u200D\u2060Анный\u00A0\u2003клиент\u202F${suffix}\uFEFF`;
+
+  for (const [url, method] of [
+    [`${baseUrl}/clients`, "POST"],
+    [`${baseUrl}/clients/${second.id}`, "PATCH"],
+  ]) {
+    const response = await fetch(url, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: matchingName }),
+    });
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), {
+      error: "Клиент с таким названием уже существует",
+    });
   }
 });
 
@@ -2648,6 +3077,7 @@ test("site POST, PATCH and bulk preserve an exact historical client name", async
       manager: "Тестовый менеджер",
       director: "Тестовый руководитель",
       project: "Тестовый проект",
+      deliveryType: "коробочка",
     }),
   });
   assert.equal(postResponse.status, 201);
@@ -2667,6 +3097,7 @@ test("site POST, PATCH and bulk preserve an exact historical client name", async
           manager: "Тестовый менеджер",
           director: "Тестовый руководитель",
           project: "Тестовый проект",
+          deliveryType: "коробочка",
         },
       ],
     }),
@@ -2686,6 +3117,7 @@ test("site POST, PATCH and bulk preserve an exact historical client name", async
       manager: "Тестовый менеджер",
       director: "Тестовый руководитель",
       project: "Тестовый проект",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(patchTarget.id);
@@ -2754,6 +3186,7 @@ test("site writes derive display name from clientId while search uses PostgreSQL
           manager: "Тестовый менеджер",
           director: "Тестовый руководитель",
           project: "Тестовый проект",
+          deliveryType: "коробочка",
         },
       ],
     }),
@@ -2799,6 +3232,7 @@ test("client list and delete count a linked site by stable id", async () => {
       manager: "Тестовый менеджер",
       director: "Тестовый руководитель",
       project: "Тестовый проект",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(site.id);
@@ -2931,6 +3365,7 @@ test("site creation waits for client deletion and cannot preserve the deleted cl
         manager: "Тестовый менеджер",
         director: "Тестовый руководитель",
         project: "Тестовый проект",
+        deliveryType: "коробочка",
       }),
     }).then((response) => {
       createSettled = true;
@@ -3005,6 +3440,7 @@ test("site update waits for target client deletion and cannot preserve the delet
       manager: "Тестовый менеджер",
       director: "Тестовый руководитель",
       project: "Тестовый проект",
+      deliveryType: "коробочка",
     })
     .returning({ id: sitesTable.id });
   createdSiteIds.push(raceSite.id);
@@ -3142,6 +3578,7 @@ test("client deletion waits for site creation and returns a conflict after it co
         manager: "Тестовый менеджер",
         director: "Тестовый руководитель",
         project: "Тестовый проект",
+        deliveryType: "коробочка",
       }),
     });
     await siteInserted;
@@ -3199,5 +3636,212 @@ test("client deletion waits for site creation and returns a conflict after it co
     observer.release();
     await db.delete(sitesTable).where(eq(sitesTable.name, raceSiteName));
     await db.delete(clientsTable).where(eq(clientsTable.id, raceClient.id));
+  }
+});
+
+test("client deletion waits for bulk site import and preserves the complete committed batch", async () => {
+  const raceClientName = `Клиент пакетной гонки ${randomUUID()}`;
+  const names = Array.from(
+    { length: 3 },
+    (_, index) => `Пакетная гонка ${index} ${randomUUID()}`,
+  );
+  const [raceClient] = await db
+    .insert(clientsTable)
+    .values({ name: raceClientName })
+    .returning({ id: clientsTable.id });
+  createdClientIds.push(raceClient.id);
+
+  let markInserted!: (pid: number) => void;
+  const inserted = new Promise<number>((resolve) => { markInserted = resolve; });
+  let releaseInsert!: () => void;
+  const released = new Promise<void>((resolve) => { releaseInsert = resolve; });
+  let importRequest: Promise<Response> | undefined;
+  let deleteRequest: Promise<Response> | undefined;
+  let importSettled = false;
+  let deleteSettled = false;
+  const observer = await pool.connect();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    pauseNextSiteInsert = { inserted: markInserted, release: released };
+    importRequest = fetch(`${baseUrl}/sites/bulk`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        items: names.map((name) => bulkSiteItem(name, { clientId: raceClient.id })),
+      }),
+    }).finally(() => { importSettled = true; });
+    // A missing INSERT must fail rather than hang with the transaction barrier armed.
+    const importPid = await Promise.race([
+      inserted,
+      new Promise<never>((_resolve, reject) => {
+        timeout = setTimeout(() => reject(new Error("Bulk INSERT barrier not reached")), 5000);
+      }),
+    ]);
+    clearTimeout(timeout);
+
+    // The INSERT completed after resolving the client, but has not committed.
+    const beforeCommit = await observer.query(
+      "SELECT id FROM sites WHERE name = ANY($1::text[])",
+      [names],
+    );
+    assert.equal(beforeCommit.rows.length, 0);
+    assert.equal(importSettled, false);
+
+    deleteRequest = fetch(`${baseUrl}/clients/${raceClient.id}`, {
+      method: "DELETE",
+    }).finally(() => { deleteSettled = true; });
+    const deletePid = await waitForBlockedTableLock(
+      observer.query.bind(observer), "clients", importPid, importPid,
+    );
+    assert.notEqual(deletePid, importPid);
+    assert.equal(deleteSettled, false);
+    assert.equal(importSettled, false);
+
+    releaseInsert();
+    const [importResponse, deleteResponse] = await Promise.all([importRequest, deleteRequest]);
+    assert.equal(importResponse.status, 201);
+    const imported = await importResponse.json() as Array<{ id: string; name: string; clientId: string; client: string }>;
+    assert.equal(imported.length, names.length);
+    assert.deepEqual(imported.map((site) => site.name).sort(), [...names].sort());
+    assert.equal(new Set(imported.map((site) => site.id)).size, names.length);
+    for (const site of imported) {
+      assert.equal(site.clientId, raceClient.id);
+      assert.equal(site.client, raceClientName);
+    }
+    assert.equal(deleteResponse.status, 409);
+    const conflict = await deleteResponse.json() as { code: string; blockingSites: { count: number } };
+    assert.equal(conflict.code, "CLIENT_HAS_SITES");
+    assert.equal(conflict.blockingSites.count, names.length);
+
+    const saved = await db.select({
+      id: sitesTable.id, name: sitesTable.name,
+      clientId: sitesTable.clientId, client: sitesTable.client,
+    }).from(sitesTable).where(inArray(sitesTable.name, names));
+    assert.deepEqual(
+      saved.sort((a, b) => a.name.localeCompare(b.name)),
+      imported.map(({ id, name, clientId, client }) => ({ id, name, clientId, client }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    );
+    const remaining = await db.select({ id: clientsTable.id, name: clientsTable.name })
+      .from(clientsTable).where(eq(clientsTable.id, raceClient.id));
+    assert.deepEqual(remaining, [{ id: raceClient.id, name: raceClientName }]);
+  } finally {
+    clearTimeout(timeout);
+    pauseNextSiteInsert = undefined;
+    releaseInsert();
+    await Promise.allSettled(
+      [importRequest, deleteRequest].filter((request): request is Promise<Response> => request !== undefined),
+    );
+    observer.release();
+    await db.delete(sitesTable).where(inArray(sitesTable.name, names));
+    await db.delete(clientsTable).where(eq(clientsTable.id, raceClient.id));
+  }
+});
+
+test("target client deletion waits for a written site client change and preserves its exact name", async () => {
+  // Historical whitespace must survive clientId resolution without normalizing the mirror.
+  const targetName = ` Целевой\u00a0клиент ${randomUUID()} `;
+  const originalAddress = `Исходный адрес ${randomUUID()}`;
+  const changedAddress = `Новый адрес ${randomUUID()}`;
+  const [source] = await db.select({ name: clientsTable.name })
+    .from(clientsTable).where(eq(clientsTable.id, clientId));
+  const [target] = await db.insert(clientsTable).values({ name: targetName })
+    .returning({ id: clientsTable.id });
+  createdClientIds.push(target.id);
+  const [site] = await db.insert(sitesTable).values({
+    name: `Объект смены клиента ${randomUUID()}`,
+    address: originalAddress,
+    clientId,
+    client: source.name,
+    branch: "Тестовый куст",
+    manager: "Тестовый менеджер",
+    director: "Тестовый руководитель",
+    project: "Тестовый проект",
+    deliveryType: "коробочка",
+  }).returning({ id: sitesTable.id });
+  createdSiteIds.push(site.id);
+
+  let markUpdated!: (pid: number) => void;
+  const updated = new Promise<number>((resolve) => { markUpdated = resolve; });
+  let releaseUpdate!: () => void;
+  const released = new Promise<void>((resolve) => { releaseUpdate = resolve; });
+  let updateRequest: Promise<Response> | undefined;
+  let deleteRequest: Promise<Response> | undefined;
+  let updateSettled = false;
+  let deleteSettled = false;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const observer = await pool.connect();
+
+  try {
+    pauseNextSiteUpdate = { updated: markUpdated, release: released };
+    updateRequest = fetch(`${baseUrl}/sites/${site.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ clientId: target.id, address: changedAddress }),
+    }).finally(() => { updateSettled = true; });
+    const updatePid = await Promise.race([
+      updated,
+      new Promise<never>((_resolve, reject) => {
+        timeout = setTimeout(() => reject(new Error("Site UPDATE barrier not reached")), 5000);
+      }),
+    ]);
+    clearTimeout(timeout);
+    const beforeCommit = await observer.query(
+      'SELECT client_id AS "clientId", client, address FROM sites WHERE id = $1',
+      [site.id],
+    );
+    assert.deepEqual(beforeCommit.rows, [{
+      clientId, client: source.name, address: originalAddress,
+    }]);
+    assert.equal(updateSettled, false);
+
+    deleteRequest = fetch(`${baseUrl}/clients/${target.id}`, {
+      method: "DELETE",
+    }).finally(() => { deleteSettled = true; });
+    const deletePid = await waitForBlockedTableLock(
+      observer.query.bind(observer), "clients", updatePid, updatePid,
+    );
+    assert.notEqual(deletePid, updatePid);
+    assert.equal(deleteSettled, false);
+    assert.equal(updateSettled, false);
+
+    releaseUpdate();
+    const [updateResponse, deleteResponse] = await Promise.all([updateRequest, deleteRequest]);
+    assert.equal(updateResponse.status, 200);
+    const updatedSite = await updateResponse.json() as {
+      id: string; clientId: string; client: string; address: string;
+    };
+    assert.equal(updatedSite.id, site.id);
+    assert.equal(updatedSite.clientId, target.id);
+    // DTO display normalization is separate from the exact persisted client mirror.
+    assert.equal(updatedSite.client, normalizeClientNameWhitespace(targetName));
+    assert.equal(updatedSite.address, changedAddress);
+    assert.equal(deleteResponse.status, 409);
+    const conflict = await deleteResponse.json() as {
+      code: string; blockingSites: { count: number; preview: Array<{ id: string }> };
+    };
+    assert.equal(conflict.code, "CLIENT_HAS_SITES");
+    assert.equal(conflict.blockingSites.count, 1);
+    assert.deepEqual(conflict.blockingSites.preview.map((row) => row.id), [site.id]);
+    const persisted = await db.select({
+      clientId: sitesTable.clientId, client: sitesTable.client, address: sitesTable.address,
+    }).from(sitesTable).where(eq(sitesTable.id, site.id));
+    assert.deepEqual(persisted, [{
+      clientId: target.id, client: targetName, address: changedAddress,
+    }]);
+    const remaining = await db.select({ id: clientsTable.id, name: clientsTable.name })
+      .from(clientsTable).where(eq(clientsTable.id, target.id));
+    assert.deepEqual(remaining, [{ id: target.id, name: targetName }]);
+  } finally {
+    clearTimeout(timeout);
+    pauseNextSiteUpdate = undefined;
+    releaseUpdate();
+    await Promise.allSettled(
+      [updateRequest, deleteRequest].filter((request): request is Promise<Response> => request !== undefined),
+    );
+    observer.release();
+    await db.delete(sitesTable).where(eq(sitesTable.id, site.id));
+    await db.delete(clientsTable).where(eq(clientsTable.id, target.id));
   }
 });

@@ -6,6 +6,8 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AdditionalDeliveryOrderItem } from "./additionalDeliveryOrderItem";
+import type { CalendarMonth } from "./calendarMonth";
+import type { DeliveryAdditionalOrderStatus } from "./deliveryAdditionalOrderStatus";
 import type { DeliveryStatus } from "./deliveryStatus";
 import type { DeliveryWorkflowStatus } from "./deliveryWorkflowStatus";
 
@@ -14,6 +16,11 @@ export interface Delivery {
   siteId: string;
   siteName: string;
   siteAddress: string;
+  /**
+   * Торговая сеть из торгового названия объекта, не клиент-юрлицо
+   * @nullable
+   */
+  tradeNetworkName?: string | null;
   /**
    * Current client resolved from the delivery site
    * @nullable
@@ -57,12 +64,8 @@ export interface Delivery {
    * @nullable
    */
   deliveryType?: string | null;
-  /**
-   * Месяц владения строкой графика; null возможен только у legacy rows
-   * @nullable
-   * @pattern ^\d{4}-(0[1-9]|1[0-2])$
-   */
-  scheduleMonth: string | null;
+  /** Месяц владения строкой графика; null возможен только у legacy rows */
+  scheduleMonth: CalendarMonth | null;
   /** Фактическая дата доставки (редактируемая) */
   actualDate: Date | null;
   /** @nullable */
@@ -81,6 +84,21 @@ export interface Delivery {
   rescheduledFromDate: Date | null;
   rescheduledBy: string | null;
   rescheduledAt: Date | null;
+  /**
+   * Review state for a bot-created additional order; null means no review is required
+   * @nullable
+   */
+  additionalOrderStatus: DeliveryAdditionalOrderStatus;
+  /**
+   * Why the additional order requires logistician confirmation
+   * @nullable
+   */
+  confirmReason: string | null;
+  /**
+   * Logistician comment explaining why the additional order was rejected
+   * @nullable
+   */
+  rejectReason?: string | null;
   /** Количество приложенных фото-актов */
   photosCount: number;
   createdAt: Date;

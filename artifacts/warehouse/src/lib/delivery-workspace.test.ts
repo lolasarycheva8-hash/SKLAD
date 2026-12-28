@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as XLSX from "xlsx";
+import { buildTemplateWorkbook } from "./excel-import.ts";
+import { getImportDriverOptions } from "./driver-import.ts";
 
 import {
   buildDeliveryImportReview,
@@ -7,6 +10,8 @@ import {
   canRescheduleDelivery,
   confirmPlannedDate,
   getDeliveryCellTone,
+  isDeliveryAwaitingApproval,
+  getDeliverySiteOptions,
   getDriverDeliveryCategory,
   getMonthDateBounds,
   getInitialRescheduleDate,
@@ -17,6 +22,15 @@ import {
   toDateInputValue,
   uploadDeliveryActsSequentially,
 } from "./delivery-workspace.ts";
+
+test("approval filter includes only active deliveries with acts awaiting approval", () => {
+  assert.equal(isDeliveryAwaitingApproval({ photosCount: 1, workflowStatus: "done" }), true);
+  assert.equal(isDeliveryAwaitingApproval({ photosCount: 3, workflowStatus: "done" }), true);
+  assert.equal(isDeliveryAwaitingApproval({ photosCount: 0, workflowStatus: "done" }), false);
+  assert.equal(isDeliveryAwaitingApproval({ photosCount: 0, workflowStatus: "not_completed" }), false);
+  assert.equal(isDeliveryAwaitingApproval({ photosCount: 1, workflowStatus: "closed" }), false);
+  assert.equal(isDeliveryAwaitingApproval({ photosCount: 1, workflowStatus: "done", archivedAt: "2026-10-07" }), false);
+});
 
 const importFixtureRows = [
   {
@@ -61,6 +75,49 @@ const importFixtureDrivers = [
     email: "driver@example.test",
   },
 ];
+
+test("XLSX графика содержит строгие списки объектов и водителей, а выбор сохраняет ID", () => {
+  const sites = [
+    { id: "site-1", name: "Склад", driverUserId: null },
+    { id: "site-2", name: "Склад", driverUserId: null },
+  ];
+  const drivers = [
+    { id: "driver-1", name: "Иван", email: "one@example.test" },
+    { id: "driver-2", name: "Иван", email: "two@example.test" },
+  ];
+  const siteLabels = getDeliverySiteOptions(sites).map((site) => site.label);
+  const driverLabels = getImportDriverOptions(drivers).map((driver) => driver.label);
+  const headers = ["Объект", "Водитель", "Плановая дата"];
+  const bytes = buildTemplateWorkbook(headers, [
+    { name: "Справочник объектов", headers: ["Объект"], rows: siteLabels.map((label) => ({ Объект: label })), dropdownForHeader: "Объект", hidden: true },
+    { name: "Справочник водителей", headers: ["Водитель"], rows: driverLabels.map((label) => ({ Водитель: label })), dropdownForHeader: "Водитель", hidden: true },
+  ]);
+  const archive = XLSX.CFB.read(bytes, { type: "buffer" });
+  const xml = (path: string) => new TextDecoder().decode(XLSX.CFB.find(archive, `Root Entry/xl/${path}`)!.content);
+  assert.match(xml("worksheets/sheet1.xml"), /sqref="A2:A1048576"/);
+  assert.match(xml("worksheets/sheet1.xml"), /sqref="B2:B1048576"/);
+  assert.equal((xml("worksheets/sheet1.xml").match(/errorStyle="stop"/g) ?? []).length, 2);
+  assert.match(xml("workbook.xml"), /name="Справочник объектов" state="hidden"/);
+  assert.match(xml("workbook.xml"), /name="Справочник водителей" state="hidden"/);
+  const book = XLSX.read(bytes, { type: "array" });
+  assert.deepEqual(XLSX.utils.sheet_to_json(book.Sheets["Шаблон"], { header: 1 }), [headers]);
+  assert.deepEqual(XLSX.utils.sheet_to_json(book.Sheets["Справочник объектов"]), siteLabels.map((label) => ({ Объект: label })));
+  assert.deepEqual(XLSX.utils.sheet_to_json(book.Sheets["Справочник водителей"]), driverLabels.map((label) => ({ Водитель: label })));
+  const review = buildDeliveryImportReview([{ Объект: siteLabels[1], Водитель: driverLabels[1], "Плановая дата": "2026-09-15" }], "2026-09", sites, drivers);
+  assert.equal(review.items[0].siteId, "site-2");
+  assert.equal(review.items[0].driverUserId, "driver-2");
+  assert.throws(() => buildDeliveryImportReview([{ Объект: "Склад", Водитель: driverLabels[1], "Плановая дата": "2026-09-15" }], "2026-09", sites, drivers), /неоднозначно/);
+  assert.throws(() => buildDeliveryImportReview([{ Объект: siteLabels[1], Водитель: "Иван", "Плановая дата": "2026-09-15" }], "2026-09", sites, drivers), /неоднозначно/);
+  assert.throws(() => buildDeliveryImportReview([{ Объект: siteLabels[1], Водитель: "Неизвестный", "Плановая дата": "2026-09-15" }], "2026-09", sites, drivers), /не найден/);
+  assert.equal(buildDeliveryImportReview(
+    [{ Объект: "Склад", Водитель: "", "Плановая дата": "2026-09-15" }],
+    "2026-09", [{ id: "legacy-site", name: "Склад", driverUserId: "driver-2" }], drivers,
+  ).items[0].driverUserId, "driver-2");
+  assert.throws(() => buildDeliveryImportReview(
+    [{ Объект: "Склад", Водитель: "", "Плановая дата": "2026-09-15" }],
+    "2026-09", [{ id: "legacy-site", name: "Склад", driverUserId: "deleted-driver" }], drivers,
+  ), /не найден/);
+});
 
 test("подтверждённая доставка без акта оранжевая в обеих вкладках", () => {
   const workspaceTone = getDeliveryCellTone("2026-09-05", 0);

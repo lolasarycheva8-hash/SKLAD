@@ -21,7 +21,7 @@ type Props = {
   review: DeliveryImportReview | null;
   mode: DeliveryImportMode;
   onCancel: () => void;
-  onAddMissingSites: () => void;
+  onAddMissingSites: (names: string[]) => void;
   onConfirm: (items: DeliveryImportItem[], mode: DeliveryImportMode) => void;
 };
 
@@ -100,7 +100,16 @@ export function DeliveryImportReviewDialog({
           {hasMissingSites && (
             <Button
               type="button"
-              onClick={onAddMissingSites}
+              onClick={() => {
+                const names = new Map<string, string>();
+                for (const row of review?.skippedRows ?? []) {
+                  if (row.reasonCode !== "missing_site") continue;
+                  const name = row.siteName.trim();
+                  const key = name.toLocaleLowerCase("ru");
+                  if (name && !names.has(key)) names.set(key, name);
+                }
+                onAddMissingSites([...names.values()]);
+              }}
               data-testid="button-add-missing-delivery-sites"
             >
               Добавить отсутствующие объекты

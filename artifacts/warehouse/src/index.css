@@ -209,6 +209,16 @@
   --destructive-foreground: 0 0% 100%;
 }
 
+.invoice-shell { font-feature-settings: "ss01" on; }
+.invoice-mono { font-family: var(--app-font-mono); font-variant-numeric: tabular-nums; }
+.invoice-table th { font-family: var(--app-font-mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
+.invoice-table td, .invoice-table th { border-bottom: 1px solid hsl(var(--border)); }
+.invoice-table tbody tr { transition: background-color 140ms ease; }
+.invoice-table tbody tr:hover { background: hsl(var(--accent) / .36); }
+.invoice-enter { animation: invoice-in .28s ease-out both; }
+@keyframes invoice-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .invoice-enter { animation: none; } }
+
 @layer base {
   * {
     @apply border-border;
