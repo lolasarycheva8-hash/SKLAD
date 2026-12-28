@@ -50,16 +50,37 @@ export async function getOrderLifecycle(
     )).limit(1) : [];
   const [shipment] = await connection.select({ id: shipmentsTable.id }).from(shipmentsTable)
     .where(and(eq(shipmentsTable.orderId, order.id), eq(shipmentsTable.isDeleted, false))).limit(1);
+  return describeOrderLifecycle(order, {
+    summary, delivery, deliveryFromAdditionalOrder: !!reverse,
+    activePhoto: !!photo, shipped: !!shipment,
+  });
+}
+
+// Pure part of the lifecycle, shared by the single-order and the list loaders.
+export function describeOrderLifecycle<
+  D extends { id: string; actualDate: string | null; archivedAt: Date | null; deletionPendingAt: Date | null },
+  S extends { id: string; paidAt: Date | null },
+>(
+  order: { id: string; isPaid: boolean },
+  related: {
+    summary: S | null;
+    delivery: D | undefined;
+    deliveryFromAdditionalOrder: boolean;
+    activePhoto: boolean;
+    shipped: boolean;
+  },
+) {
+  const { summary, delivery } = related;
   return {
     summaryId: summary?.id ?? null,
     fulfillmentDeliveryId: delivery?.id ?? null,
-    deliveryFromAdditionalOrder: !!reverse,
+    deliveryFromAdditionalOrder: related.deliveryFromAdditionalOrder,
     orderNumber: orderNumber(order.id),
     status: resolveOrderStatus({
       isPaid: order.isPaid, summary,
       actualDate: delivery?.actualDate,
-      activePhoto: !!photo, activeDelivery: !!delivery && !delivery.archivedAt && !delivery.deletionPendingAt,
-      shipped: !!shipment,
+      activePhoto: related.activePhoto, activeDelivery: !!delivery && !delivery.archivedAt && !delivery.deletionPendingAt,
+      shipped: related.shipped,
     }),
     delivery,
     summary,

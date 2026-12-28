@@ -25,6 +25,7 @@ import type {
 } from "@workspace/api-client-react";
 import { usePermissions } from "@/hooks/use-permissions";
 
+const PAGE_SIZE = 100;
 const isAdditionalType = (type: string) => /^доп(?:олнительный)?[.\s-]*заказ/i.test(type.trim());
 const holderText = (invoice: string | null) => invoice ? `в заявке №${invoice}` : "свободно";
 const invoiceNumber = (id: string) => id.slice(0, 8).toUpperCase();
@@ -92,6 +93,8 @@ export function InvoicesPage() {
   const [deliveryTypes, setDeliveryTypes] = useState<string[]>([]);
   const [actMode, setActMode] = useState<"all" | "with_act" | "approved">("all");
   const [picked, setPicked] = useState<string[]>([]);
+  const [page, setPage] = useState(0);
+  useEffect(() => setPage(0), [dateFrom, dateTo, payerId, branch, deliveryTypes, actMode]);
   const [showExcluded, setShowExcluded] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [dialogPayerId, setDialogPayerId] = useState("");
@@ -133,6 +136,10 @@ export function InvoicesPage() {
   const excluded = rows.filter((row) => !row.eligible || (!!row.goodsInvoice && !!row.serviceInvoice));
   const available = rows.filter((row) => row.eligible && (!row.goodsInvoice || !row.serviceInvoice));
   const goodsFree = available.filter((row) => !row.goodsInvoice);
+  // Листаются только строки таблицы: выбор и суммы считаются по всему списку.
+  const pageCount = Math.max(1, Math.ceil(available.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount - 1);
+  const pageRows = available.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
   const selectedRows = goodsFree.filter((row) => picked.includes(row.id));
   const selectedPayer = selectedRows[0]?.payerId || "";
   const mixedPayer = selectedRows.some((row) => row.payerId !== selectedPayer);
@@ -248,8 +255,8 @@ export function InvoicesPage() {
           {preview.isFetching && !preview.isLoading && <div className="h-0.5 animate-pulse bg-primary" />}
           {available.length === 0 ? <div className="px-6 py-12 text-center" data-testid="empty-invoice-deliveries"><div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-muted text-muted-foreground"><BadgeCheck /></div><h3 className="font-semibold">Нет доставок для выставления</h3><p className="mt-1 text-sm text-muted-foreground">Попробуйте изменить период или фильтры.</p></div> :
             <div className="overflow-x-auto"><table className="invoice-table w-full min-w-[950px] text-left text-sm" data-testid="table-invoice-deliveries">
-              <thead className="bg-muted/55 text-muted-foreground"><tr><th className="w-10 px-4 py-3"><input aria-label="Выбрать все" type="checkbox" checked={goodsFree.length > 0 && goodsFree.every((row) => picked.includes(row.id))} onChange={(e) => setPicked(e.target.checked ? goodsFree.map((row) => row.id) : [])} data-testid="checkbox-select-all-deliveries" /></th><th className="px-3 py-3">Доставка / объект</th><th className="px-3 py-3">Плательщик</th><th className="px-3 py-3">Факт</th><th className="px-3 py-3">Куст / водитель</th><th className="px-3 py-3">Тип / акт</th><th className="px-3 py-3">Товар / услуга</th><th className="px-4 py-3 text-right">Свободно на сумму</th></tr></thead>
-              <tbody>{available.map((delivery) => <tr key={delivery.id} data-testid={`row-invoice-delivery-${delivery.id}`}>
+              <thead className="bg-muted/55 text-muted-foreground"><tr><th className="w-10 px-4 py-3"><input aria-label="Выбрать все на всех страницах" title="Выбрать все на всех страницах" type="checkbox" checked={goodsFree.length > 0 && goodsFree.every((row) => picked.includes(row.id))} onChange={(e) => setPicked(e.target.checked ? goodsFree.map((row) => row.id) : [])} data-testid="checkbox-select-all-deliveries" /></th><th className="px-3 py-3">Доставка / объект</th><th className="px-3 py-3">Плательщик</th><th className="px-3 py-3">Факт</th><th className="px-3 py-3">Куст / водитель</th><th className="px-3 py-3">Тип / акт</th><th className="px-3 py-3">Товар / услуга</th><th className="px-4 py-3 text-right">Свободно на сумму</th></tr></thead>
+              <tbody>{pageRows.map((delivery) => <tr key={delivery.id} data-testid={`row-invoice-delivery-${delivery.id}`}>
                 <td className="px-4 py-3"><input type="checkbox" aria-label={`Выбрать доставку ${delivery.siteName}`} disabled={!!delivery.goodsInvoice} checked={!delivery.goodsInvoice && picked.includes(delivery.id)} onChange={(e) => setPicked((old) => e.target.checked ? [...old, delivery.id] : old.filter((id) => id !== delivery.id))} data-testid={`checkbox-delivery-${delivery.id}`} /></td>
                 <td className="px-3 py-3"><div className="font-semibold">{delivery.siteName}{delivery.additionalOrder && <span className="ml-2 rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-orange-900">Допзаказ</span>}</div><div className="text-xs text-muted-foreground">{delivery.address} · {delivery.clientName}</div>{delivery.items?.length > 0 && <div className="mt-1 text-[11px] text-muted-foreground">{delivery.items.slice(0, 2).map((item) => <ProductPriceLabel key={item.productId} item={item} />).reduce((acc, item) => <>{acc}, {item}</>, <></>)}{delivery.items.length > 2 ? ` +${delivery.items.length - 2}` : ""}</div>}</td>
                 <td className="px-3 py-3">{delivery.payerName || <span className="text-destructive">Не назначен</span>}</td>
@@ -260,6 +267,14 @@ export function InvoicesPage() {
                 <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-medium">{rub((delivery.goodsInvoice ? 0 : delivery.goodsAmount) + (firstDeliveryByPoint.get(delivery.pointKey) === delivery.id ? price : 0))}</td>
               </tr>)}</tbody>
             </table></div>}
+          {available.length > PAGE_SIZE && <nav className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2 text-sm" aria-label="Страницы списка доставок">
+            <span className="text-muted-foreground" data-testid="text-invoice-page">Строки {currentPage * PAGE_SIZE + 1}–{currentPage * PAGE_SIZE + pageRows.length} из {available.length}</span>
+            <div className="flex items-center gap-2">
+              <button className={`${button} border border-border bg-card`} disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)} data-testid="button-invoice-prev-page">Назад</button>
+              <span className="font-mono text-xs">{currentPage + 1} / {pageCount}</span>
+              <button className={`${button} border border-border bg-card`} disabled={currentPage >= pageCount - 1} onClick={() => setPage(currentPage + 1)} data-testid="button-invoice-next-page">Дальше</button>
+            </div>
+          </nav>}
           <div className="flex flex-col justify-between gap-3 border-t border-border bg-muted/25 px-4 py-3 sm:flex-row sm:items-center">
             <div className="text-sm"><span className="font-semibold">{selectedRows.length}</span> отмечено<span className="ml-2 text-xs text-muted-foreground">свободных услуг за период: {preview.data?.freeServicePoints ?? 0}</span>{mixedPayer && <span className="ml-2 text-destructive">Выберите доставки одного плательщика</span>}</div>
             <button onClick={openCreate} disabled={mixedPayer} className={`${button} bg-primary text-primary-foreground hover:bg-primary/90`} data-testid="button-create-invoice-draft"><Plus size={16} /> Сформировать счёт</button>

@@ -30,7 +30,7 @@ import {
   CreateOrderPaymentBody,
   CreateOrderPaymentResponse,
 } from "@workspace/api-zod";
-import { toOrderDto, getShippedQuantityMap, recalculateOrderIsPaid } from "../lib/orders";
+import { toOrderDto, toOrderDtos, getShippedQuantityMap, recalculateOrderIsPaid } from "../lib/orders";
 import { requirePermission, requireSectionAccess } from "../middlewares/requirePermission";
 import { effectiveOrderMonth, getOrderBilling, isOrderFrozen, validFulfillmentDelivery, BILLED_ORDER_ERROR } from "../lib/order-billing";
 import { BillingError } from "../lib/order-summaries";
@@ -119,7 +119,7 @@ router.get("/orders", async (req, res): Promise<void> => {
     .where(conditions.length > 0 ? and(...conditions) : undefined)
     .orderBy(ordersTable.createdAt);
 
-  const dtos = await Promise.all(rows.map((row) => toOrderDto(row.order, row.clientName)));
+  const dtos = await toOrderDtos(rows);
 
   res.json(ListOrdersResponse.parse(dtos));
 });

@@ -27,7 +27,7 @@ import {
   ListSiteBranchLookupResponse,
 } from "@workspace/api-zod";
 import { getCurrentStockMap } from "../lib/stock";
-import { toOrderDto } from "../lib/orders";
+import { toOrderDto, toOrderDtos } from "../lib/orders";
 import { toShipmentDto } from "../lib/shipments";
 import {
   requireAnySectionAccess,
@@ -208,9 +208,7 @@ router.get(
       .orderBy(ordersTable.createdAt);
     res.json(
       ListShipmentOrderLookupResponse.parse(
-        await Promise.all(
-          rows.map((row) => toOrderDto(row.order, row.clientName)),
-        ),
+        await toOrderDtos(rows),
       ),
     );
   },
