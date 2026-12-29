@@ -273,7 +273,13 @@ export interface UpdateCategoryInput {
   name: string;
 }
 
+export interface ProductPrice {
+  price: number;
+  validFrom: string;
+}
+
 export interface Product {
+  priceHistory?: ProductPrice[];
   id: string;
   name: string;
   sku: string;
@@ -379,12 +385,27 @@ export interface UpdateGoodsReceiptInput {
   items?: UpdateGoodsReceiptInputItemsItem[];
 }
 
+export type CreateProductsBulkInputItemsItem = CreateProductInput & {
+  priceValidFrom?: string;
+};
+
 export interface CreateProductsBulkInput {
   /** @minItems 1 */
-  items: CreateProductInput[];
+  items: CreateProductsBulkInputItemsItem[];
+  /** Посчитать изменения цен, ничего не сохраняя. */
+  dryRun?: boolean;
+}
+
+export interface ProductPriceChange {
+  name: string;
+  sku: string;
+  oldPrice: number;
+  newPrice: number;
+  validFrom: string;
 }
 
 export interface ProductImportResult {
+  priceChanges: ProductPriceChange[];
   products: Product[];
   created: number;
   updated: number;
@@ -400,6 +421,7 @@ export interface UpdateProductInput {
   minStock?: number;
   supplier?: string | null;
   supplierContact?: string | null;
+  priceValidFrom?: string;
 }
 
 /**
@@ -1149,6 +1171,14 @@ export interface InvoicePayerAssignmentsUpdateResponse {
   updated: number;
 }
 
+export type InvoicePreviewItemSource =
+  (typeof InvoicePreviewItemSource)[keyof typeof InvoicePreviewItemSource];
+
+export const InvoicePreviewItemSource = {
+  set: "set",
+  order: "order",
+} as const;
+
 export interface InvoicePreviewItem {
   productId: string;
   name: string;
@@ -1159,6 +1189,188 @@ export interface InvoicePreviewItem {
   purchasePrice: number;
   belowCost: boolean;
   orderPrices: number[];
+  source: InvoicePreviewItemSource;
+}
+
+export interface ProductSetItemInput {
+  productId: string;
+  quantity: number;
+}
+
+export interface ProductSetItem {
+  productId: string;
+  name: string;
+  unit: string;
+  quantity: number;
+  price: number;
+}
+
+export interface ProductSetVersion {
+  validFrom: string;
+  items: ProductSetItem[];
+}
+
+export interface ProductSet {
+  id: string;
+  name: string;
+  deliveryType: string;
+  archived: boolean;
+  versions: ProductSetVersion[];
+}
+
+export interface ProductSetAssignment {
+  id: string;
+  deliveryType: string;
+  /** @nullable */
+  clientId: string | null;
+  /** @nullable */
+  siteId: string | null;
+  target: string;
+  /** @nullable */
+  setId: string | null;
+  /** @nullable */
+  setName: string | null;
+  validFrom: string;
+}
+
+export interface ProductSetCatalog {
+  sets: ProductSet[];
+  assignments: ProductSetAssignment[];
+}
+
+export type ProductSetInputDeliveryType =
+  (typeof ProductSetInputDeliveryType)[keyof typeof ProductSetInputDeliveryType];
+
+export const ProductSetInputDeliveryType = {
+  коробочка: "коробочка",
+  открывашка: "открывашка",
+} as const;
+
+export interface ProductSetInput {
+  name: string;
+  deliveryType: ProductSetInputDeliveryType;
+  validFrom: string;
+  items: ProductSetItemInput[];
+}
+
+export interface ProductSetPatch {
+  name?: string;
+  archived?: boolean;
+  validFrom?: string;
+  items?: ProductSetItemInput[];
+}
+
+export type ProductSetAssignmentInputDeliveryType =
+  (typeof ProductSetAssignmentInputDeliveryType)[keyof typeof ProductSetAssignmentInputDeliveryType];
+
+export const ProductSetAssignmentInputDeliveryType = {
+  коробочка: "коробочка",
+  открывашка: "открывашка",
+} as const;
+
+export interface ProductSetAssignmentInput {
+  /** @nullable */
+  setId?: string | null;
+  deliveryType: ProductSetAssignmentInputDeliveryType;
+  /** @nullable */
+  clientId?: string | null;
+  siteIds?: string[];
+  validFrom: string;
+}
+
+export interface ProductSetAssignResult {
+  updated: number;
+}
+
+export interface ProductSetImportRow {
+  row: number;
+  set: string;
+  deliveryType: string;
+  product: string;
+  sku?: string;
+  quantity: number;
+  /** @nullable */
+  validFrom?: string | null;
+}
+
+export interface ProductSetImportAssignmentRow {
+  row: number;
+  set: string;
+  client?: string;
+  site?: string;
+  /** @nullable */
+  validFrom?: string | null;
+}
+
+export interface ProductSetImportInput {
+  dryRun: boolean;
+  sets: ProductSetImportRow[];
+  assignments: ProductSetImportAssignmentRow[];
+}
+
+export interface ProductSetImportMissing {
+  row: number;
+  set: string;
+  product: string;
+}
+
+export type ProductSetImportSetStatus =
+  (typeof ProductSetImportSetStatus)[keyof typeof ProductSetImportSetStatus];
+
+export const ProductSetImportSetStatus = {
+  new: "new",
+  changed: "changed",
+  same: "same",
+  skipped: "skipped",
+} as const;
+
+export interface ProductSetImportSet {
+  name: string;
+  deliveryType: string;
+  validFrom: string;
+  itemCount: number;
+  status: ProductSetImportSetStatus;
+}
+
+export interface ProductSetImportAssignment {
+  set: string;
+  target: string;
+  validFrom: string;
+}
+
+export interface ProductSetImportResult {
+  saved: boolean;
+  errors: string[];
+  missingProducts: ProductSetImportMissing[];
+  sets: ProductSetImportSet[];
+  assignments: ProductSetImportAssignment[];
+}
+
+export interface DeliveryCompositionItem {
+  productId: string;
+  name: string;
+  quantity: number;
+  price: number;
+}
+
+export interface DeliveryComposition {
+  deliveryId: string;
+  siteName: string;
+  deliveryType: string;
+  actualDate: string;
+  /** @nullable */
+  setId: string | null;
+  /** @nullable */
+  setName: string | null;
+  overridden: boolean;
+  items: DeliveryCompositionItem[];
+}
+
+export interface DeliveryCompositionInput {
+  /** @nullable */
+  setId?: string | null;
+  /** @nullable */
+  items?: ProductSetItemInput[] | null;
 }
 
 export type InvoicePreviewDeliveryActStatus =
@@ -1197,6 +1409,12 @@ export interface InvoicePreviewDelivery {
   goodsInvoice: string | null;
   /** @nullable */
   serviceInvoice: string | null;
+  /** @nullable */
+  goodsBlockerReason: string | null;
+  /** @nullable */
+  setName: string | null;
+  compositionChanged: boolean;
+  overlap: string[];
 }
 
 export interface InvoicePreview {

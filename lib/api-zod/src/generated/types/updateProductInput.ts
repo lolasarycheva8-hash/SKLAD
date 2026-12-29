@@ -16,4 +16,5 @@ export interface UpdateProductInput {
   minStock?: number;
   supplier?: string | null;
   supplierContact?: string | null;
+  priceValidFrom?: Date;
 }

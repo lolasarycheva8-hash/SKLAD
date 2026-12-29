@@ -14,7 +14,7 @@ import {
   getGetDashboardSummaryQueryKey,
   getListCategoriesQueryKey,
 } from "@workspace/api-client-react";
-import type { Product } from "@workspace/api-client-react";
+import type { CreateProductsBulkInput, Product, ProductPriceChange } from "@workspace/api-client-react";
 import { downloadProductPriceList } from "@/lib/product-price-list";
 import {
   parseExcelFile,
@@ -104,6 +104,8 @@ const TEMPLATE_HEADERS = [
   "Поставщик",
   "Контакт поставщика",
 ];
+// Необязательная колонка: старые файлы без неё загружаются как раньше.
+const PRICE_DATE_HEADER = "Действует с";
 
 type FormState = {
   name: string;
@@ -151,6 +153,26 @@ const dateFormatter = new Intl.DateTimeFormat("ru-RU", {
   month: "2-digit",
   year: "numeric",
 });
+
+type ImportPreview = {
+  items: CreateProductsBulkInput["items"];
+  changes: ProductPriceChange[];
+  created: number;
+  updated: number;
+};
+
+function priceDate(value: unknown, row: number): string {
+  const text = str(value).trim();
+  if (!text) return "";
+  const serial = Number(text);
+  if (Number.isInteger(serial) && serial > 40000) {
+    return new Date(Date.UTC(1899, 11, 30) + serial * 86400000).toISOString().slice(0, 10);
+  }
+  const ru = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(text);
+  const iso = ru ? `${ru[3]}-${ru[2]!.padStart(2, "0")}-${ru[1]!.padStart(2, "0")}` : text;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) throw new Error(`Строка ${row}: дата «${text}» не читается, пишите ДД.ММ.ГГГГ`);
+  return iso;
+}
 
 export default function Products() {
   const [search, setSearch] = useState("");
@@ -223,7 +245,7 @@ export default function Products() {
       if (!names.length) {
         throw new Error("Добавьте категории в справочник перед выгрузкой шаблона.");
       }
-      downloadTemplate(TEMPLATE_HEADERS, "шаблон-товары.xlsx", [{
+      downloadTemplate([...TEMPLATE_HEADERS, PRICE_DATE_HEADER], "шаблон-товары.xlsx", [{
         name: "Справочник категорий",
         headers: ["Категория"],
         rows: names.map((name) => ({ Категория: name })),
@@ -403,9 +425,13 @@ export default function Products() {
     },
   });
 
+  const [priceFrom, setPriceFrom] = useState("");
+  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
   const createProductsBulk = useCreateProductsBulk({
     mutation: {
-      onSuccess: (data) => {
+      onSuccess: (data, variables) => {
+        if (variables.data.dryRun) return;
+        setImportPreview(null);
         invalidate();
         toast({
           title: "Импорт завершён",
@@ -447,7 +473,8 @@ export default function Products() {
         ]),
       );
 
-      const items = rows.map((row) => {
+      const items = rows.map((row, index) => {
+        const priceValidFrom = priceDate(row[PRICE_DATE_HEADER], index + 2);
         const categoryName = str(row["Категория"]).toLowerCase();
         return {
           name: str(row["Название"]),
@@ -462,6 +489,7 @@ export default function Products() {
           initialStock: num(row["Начальный остаток"]),
           supplier: str(row["Поставщик"]) || null,
           supplierContact: str(row["Контакт поставщика"]) || null,
+          ...(priceValidFrom ? { priceValidFrom } : {}),
         };
       });
 
@@ -470,7 +498,10 @@ export default function Products() {
         return;
       }
 
-      createProductsBulk.mutate({ data: { items } });
+      // Сначала показываем, у каких товаров изменится цена.
+      createProductsBulk.mutate({ data: { items, dryRun: true } }, {
+        onSuccess: (preview) => setImportPreview({ items, changes: preview.priceChanges, created: preview.created, updated: preview.updated }),
+      });
     } catch (error) {
       toast({
         title: "Не удалось прочитать файл",
@@ -498,6 +529,7 @@ export default function Products() {
 
   function openEditDialog(product: Product) {
     setEditingProduct(product);
+    setPriceFrom("");
     setForm({
       name: product.name,
       sku: product.sku,
@@ -533,7 +565,7 @@ export default function Products() {
         supplierContact: form.supplierContact || null,
       };
     if (editingProduct) {
-      updateProduct.mutate({ id: editingProduct.id, data });
+      updateProduct.mutate({ id: editingProduct.id, data: { ...data, ...(priceFrom ? { priceValidFrom: priceFrom } : {}) } });
     } else {
       createProduct.mutate({ data });
     }
@@ -1091,6 +1123,18 @@ export default function Products() {
                 />
               </div>
             </div>
+            {editingProduct && (
+              <div className="space-y-2">
+                <Label htmlFor="priceFrom">Новая цена действует с</Label>
+                <Input id="priceFrom" type="date" min="2026-12-01" value={priceFrom} onChange={(e) => setPriceFrom(e.target.value)} data-testid="input-product-price-from" />
+                <p className="text-xs text-muted-foreground">Пусто — с сегодняшнего дня. Счёт берёт цену на дату факта доставки.</p>
+                {!!editingProduct.priceHistory?.length && (
+                  <p className="text-xs text-muted-foreground" data-testid="text-price-history">
+                    История: {editingProduct.priceHistory.map((row) => `с ${row.validFrom.split("-").reverse().join(".")} — ${row.price} ₽`).join("; ")}
+                  </p>
+                )}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="minStock">Допустимый мин. остаток</Label>
@@ -1143,6 +1187,25 @@ export default function Products() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!importPreview} onOpenChange={(open) => { if (!open && !createProductsBulk.isPending) setImportPreview(null); }}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
+          <DialogHeader><DialogTitle>Проверьте перед записью</DialogTitle></DialogHeader>
+          {importPreview && <div className="space-y-2 text-sm">
+            <p>Будет создано: {importPreview.created}. Будет обновлено: {importPreview.updated}.</p>
+            {importPreview.changes.length ? (
+              <table className="w-full text-left" data-testid="table-price-changes">
+                <thead><tr><th>Товар</th><th>Было</th><th>Станет</th><th>С даты</th></tr></thead>
+                <tbody>{importPreview.changes.map((change, index) => <tr key={index} className="border-t"><td>{change.name}</td><td>{change.oldPrice}</td><td>{change.newPrice}</td><td>{change.validFrom.split("-").reverse().join(".")}</td></tr>)}</tbody>
+              </table>
+            ) : <p>Цены не изменятся.</p>}
+          </div>}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setImportPreview(null)}>Отмена</Button>
+            <Button disabled={createProductsBulk.isPending} onClick={() => importPreview && createProductsBulk.mutate({ data: { items: importPreview.items } })} data-testid="button-confirm-import">Записать</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

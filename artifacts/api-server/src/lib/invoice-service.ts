@@ -37,6 +37,8 @@ import {
   isNoGoodsServiceType,
   moneyToCents,
 } from "./invoice-math.ts";
+import { isSetType, loadCompositions } from "./product-sets";
+import { loadPriceHistory, priceOn } from "./product-prices";
 import { invoiceNumber } from "./invoice-guards.ts";
 
 type DbOrTx = typeof db | PgTransaction<any, any, any>;
@@ -70,7 +72,6 @@ const SEEDED_PAYER_NAMES = [
   "АЛЬФА КЛИНИНГ ООО",
 ] as const;
 const SEPARATE_DELIVERY_PAYERS: readonly string[] = ["МИКА ООО", "ПРИМЕКС ООО"];
-const PRODUCT_CARD_PRICE_EFFECTIVE_FROM = "2026-12-01";
 
 function normalizeLegalName(value: string): string {
   return normalizeClientNameWhitespace(value)
@@ -517,12 +518,35 @@ export async function previewInvoiceDeliveries(
       (row.deliveryType ?? "").trim() || row.siteDeliveryType.trim(),
     ),
   );
+  const typeOf = (row: RawDelivery) => (row.deliveryType ?? "").trim() || row.siteDeliveryType.trim();
+  const setRows = rawRows.filter((row) => isSetType(typeOf(row)) && row.actualDate);
+  const compositions = await loadCompositions(
+    setRows.map((row) => ({
+      id: row.id, siteId: row.siteId, clientId: row.clientId,
+      deliveryType: typeOf(row), actualDate: row.actualDate!,
+    })),
+    database,
+  );
+  // Заказ при коробочке идёт сверх набора: и свой заказ доставки, и привязанный к ней.
+  const fulfillmentOrders = setRows.length
+    ? await database
+        .select({ id: ordersTable.id, deliveryId: ordersTable.fulfillmentDeliveryId })
+        .from(ordersTable)
+        .where(and(
+          inArray(ordersTable.fulfillmentDeliveryId, setRows.map((row) => row.id)),
+          sql`not exists (select 1 from deliveries d where d.order_id = ${ordersTable.id})`,
+        ))
+    : [];
+  const ordersByDelivery = new Map<string, string[]>();
+  for (const row of setRows) if (row.orderId) ordersByDelivery.set(row.id, [row.orderId]);
+  for (const order of fulfillmentOrders) {
+    ordersByDelivery.set(order.deliveryId!, [...(ordersByDelivery.get(order.deliveryId!) ?? []), order.id]);
+  }
   const orderIds = [
-    ...new Set(
-      additionalRows
-        .map((row) => row.orderId)
-        .filter((id): id is string => !!id),
-    ),
+    ...new Set([
+      ...additionalRows.map((row) => row.orderId).filter((id): id is string => !!id),
+      ...[...ordersByDelivery.values()].flat(),
+    ]),
   ];
   const itemRows =
     orderIds.length === 0
@@ -548,6 +572,16 @@ export async function previewInvoiceDeliveries(
     itemsByOrder.set(item.orderId, list);
   }
 
+  const setProductIds = [...new Set([...compositions.values()].flatMap((c) => c.items.map((i) => i.productId)))];
+  const setProducts = setProductIds.length
+    ? await database.select().from(productsTable).where(inArray(productsTable.id, setProductIds))
+    : [];
+  const productById = new Map(setProducts.map((product) => [product.id, product]));
+  const priceHistory = await loadPriceHistory(
+    [...new Set([...setProductIds, ...itemRows.map((item) => item.productId)])],
+    database,
+  );
+
   const normalizedTypeRows = rawRows.map((row) => {
     const deliveryType = (row.deliveryType ?? "").trim() || row.siteDeliveryType.trim();
     return { ...row, deliveryType };
@@ -563,25 +597,41 @@ export async function previewInvoiceDeliveries(
       row.orderId
         ? (itemsByOrder.get(row.orderId) ?? [])
         : [];
-    const items = orderLines.map((item) => {
-      const quantity = Number(item.quantity);
-      const cardPrice = Number(item.cardPrice);
-      const unitPrice =
-        actualDate >= PRODUCT_CARD_PRICE_EFFECTIVE_FROM && cardPrice > 0
-          ? cardPrice
-          : 0;
+    const lineFor = (
+      productId: string, name: string, unit: string, quantity: number,
+      cardPrice: number, purchasePrice: number, orderPrices: number[], source: "set" | "order",
+    ) => {
+      const unitPrice = priceOn(priceHistory.get(productId), cardPrice, actualDate);
       return {
-        productId: item.productId,
-        name: item.name,
-        unit: item.unit,
-        quantity,
-        unitPrice,
+        productId, name, unit, quantity, unitPrice,
         lineTotal: Number(centsToMoney(amountToCents(quantity, unitPrice))),
-        purchasePrice: Number(item.purchasePrice),
-        belowCost: unitPrice < Number(item.purchasePrice),
-        orderPrices: [Number(item.orderPrice)],
+        purchasePrice, belowCost: unitPrice < purchasePrice, orderPrices, source,
       };
+    };
+    const orderLine = (item: (typeof itemRows)[number]) => lineFor(
+      item.productId, item.name, item.unit, Number(item.quantity),
+      Number(item.cardPrice), Number(item.purchasePrice), [Number(item.orderPrice)], "order",
+    );
+    const boxed = isSetType(row.deliveryType);
+    const composition = compositions.get(row.id);
+    const setLines = (composition?.items ?? []).filter((item) => item.quantity > 0).flatMap((item) => {
+      const product = productById.get(item.productId);
+      return product
+        ? [lineFor(product.id, product.name, product.unit, item.quantity, Number(product.price), Number(product.purchasePrice), [], "set")]
+        : [];
     });
+    const extraLines = boxed
+      ? (ordersByDelivery.get(row.id) ?? []).flatMap((orderId) => itemsByOrder.get(orderId) ?? []).map(orderLine)
+      : [];
+    const inSet = new Set(setLines.map((line) => line.productId));
+    const overlap = [...new Set(extraLines.filter((line) => inSet.has(line.productId)).map((line) => line.name))];
+    const items = boxed ? [...setLines, ...extraLines] : orderLines.map(orderLine);
+    let goodsBlockerReason: string | null = null;
+    if (boxed) {
+      if (!composition) goodsBlockerReason = "не назначен набор";
+      else if (!items.length) goodsBlockerReason = "в наборе нет товаров";
+      else if (items.some((item) => item.unitPrice <= 0)) goodsBlockerReason = "нет цены товара на дату факта";
+    }
     let blockerReason: string | null = null;
     if (!row.deliveryType) blockerReason = "у объекта не указан тип";
     else if (!payerId) blockerReason = "не выбран плательщик";
@@ -591,8 +641,7 @@ export async function previewInvoiceDeliveries(
       blockerReason = "в допе нет позиций";
     } else if (
       isAdditional &&
-      (actualDate < PRODUCT_CARD_PRICE_EFFECTIVE_FROM ||
-        orderLines.some((item) => Number(item.cardPrice) <= 0))
+      items.some((item) => item.unitPrice <= 0)
     ) {
       blockerReason = "нет цены товара на дату факта";
     } else if (
@@ -632,11 +681,15 @@ export async function previewInvoiceDeliveries(
       blockerReason,
       additionalOrder: isAdditional,
       items,
-      goodsAmount: items.reduce((sum, item) => sum + item.lineTotal, 0),
+      goodsAmount: goodsBlockerReason ? 0 : items.reduce((sum, item) => sum + item.lineTotal, 0),
+      goodsBlockerReason,
+      setName: composition?.setName ?? null,
+      compositionChanged: composition?.overridden ?? false,
+      overlap,
       pointKey: `${row.siteId}:${actualDate}`,
       goodsInvoice: goodsHolder.get(row.id) ?? null,
       serviceInvoice: serviceHolder.get(`${row.siteId}:${actualDate}`) ?? null,
-      _itemsForTotals: items,
+      _itemsForTotals: isAdditional ? items : [],
     };
   });
   const freeServicePoints = new Set(
@@ -857,7 +910,7 @@ export async function createInvoiceRequest(
     if (!payer) throw new InvoiceServiceError("Плательщик не найден", 400);
     const types = new Set(input.deliveryTypes);
     let goods = preview.deliveries.filter(
-      (row) => types.has(row.deliveryType) && row.eligible && !row.goodsInvoice,
+      (row) => types.has(row.deliveryType) && row.eligible && !row.goodsBlockerReason && !row.goodsInvoice,
     );
     if (picked) {
       const byId = new Map(preview.deliveries.map((row) => [row.id, row]));
@@ -869,11 +922,11 @@ export async function createInvoiceRequest(
         );
       }
       const blocked = selected.filter(
-        (row) => !row!.eligible || row!.goodsInvoice,
+        (row) => !row!.eligible || row!.goodsBlockerReason || row!.goodsInvoice,
       );
       if (blocked.length) {
         throw new InvoiceServiceError(
-          `Нельзя включить доставки: ${blocked.map((row) => `${row!.siteName}: ${row!.blockerReason ?? `товар уже в заявке №${row!.goodsInvoice}`}`).join("; ")}`,
+          `Нельзя включить доставки: ${blocked.map((row) => `${row!.siteName}: ${row!.blockerReason ?? row!.goodsBlockerReason ?? `товар уже в заявке №${row!.goodsInvoice}`}`).join("; ")}`,
           409,
         );
       }
@@ -955,7 +1008,6 @@ export async function createInvoiceRequest(
       }
     >();
     for (const delivery of goods) {
-      if (!delivery.additionalOrder) continue;
       for (const item of delivery.items) {
         const key = `${item.productId}:${item.unitPrice}`;
         const line = aggregate.get(key) ?? {
@@ -1019,6 +1071,9 @@ export async function createInvoiceRequest(
         deliveryType: delivery.deliveryType,
         actStatus: delivery.actStatus,
         goods: goodsIds.has(delivery.id),
+        composition: goodsIds.has(delivery.id)
+          ? delivery.items.map(({ productId, name, quantity, unitPrice, source }) => ({ productId, name, quantity, unitPrice, source }))
+          : null,
         service: serviceIds.has(delivery.id),
       })),
     );

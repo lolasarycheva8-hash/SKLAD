@@ -5,6 +5,7 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { InvoicePreviewItemSource } from "./invoicePreviewItemSource";
 
 export interface InvoicePreviewItem {
   productId: string;
@@ -16,4 +17,5 @@ export interface InvoicePreviewItem {
   purchasePrice: number;
   belowCost: boolean;
   orderPrices: number[];
+  source: InvoicePreviewItemSource;
 }

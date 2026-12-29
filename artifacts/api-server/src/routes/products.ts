@@ -15,6 +15,9 @@ import {
   CreateProductsBulkBody,
 } from "@workspace/api-zod";
 import { getCurrentStockForProduct, getCurrentStockMap } from "../lib/stock";
+import { loadPriceHistory, PriceDateError, setProductPrice } from "../lib/product-prices";
+import { todayLocalISO } from "../lib/deliveries";
+import { isPostgresConstraintError } from "../lib/postgres-errors";
 import { toProductDto } from "../lib/products";
 import { importProducts, ProductImportError } from "../lib/product-import";
 import { requirePermission, requireSectionAccess } from "../middlewares/requirePermission";
@@ -52,9 +55,11 @@ router.get("/products", async (req, res): Promise<void> => {
 
   const stockMap = await getCurrentStockMap();
 
-  let dtos = rows.map((row) =>
-    toProductDto(row.product, row.categoryName, stockMap.get(row.product.id) ?? 0),
-  );
+  const prices = await loadPriceHistory(rows.map((row) => row.product.id));
+  let dtos = rows.map((row) => ({
+    ...toProductDto(row.product, row.categoryName, stockMap.get(row.product.id) ?? 0),
+    priceHistory: prices.get(row.product.id) ?? [],
+  }));
 
   if (query.data.lowStockOnly) {
     dtos = dtos.filter((p) => p.isLowStock);
@@ -118,7 +123,7 @@ router.post("/products/bulk", canEditProducts, async (req, res): Promise<void> =
   }
 
   try {
-    res.status(201).json(await importProducts(parsed.data));
+    res.status(201).json(await importProducts(parsed.data, req.appUser?.id ?? null));
   } catch (error) {
     if (error instanceof ProductImportError) {
       res.status(error.status).json({ error: error.message });
@@ -174,18 +179,38 @@ router.patch("/products/:id", canEditProducts, async (req, res): Promise<void> =
   if (parsed.data.unit !== undefined) updateValues.unit = parsed.data.unit;
   if (parsed.data.purchasePrice !== undefined)
     updateValues.purchasePrice = String(parsed.data.purchasePrice);
-  if (parsed.data.price !== undefined) updateValues.price = String(parsed.data.price);
   if (parsed.data.categoryId !== undefined) updateValues.categoryId = parsed.data.categoryId;
   if (parsed.data.minStock !== undefined) updateValues.minStock = String(parsed.data.minStock);
   if (parsed.data.supplier !== undefined) updateValues.supplier = parsed.data.supplier;
   if (parsed.data.supplierContact !== undefined)
     updateValues.supplierContact = parsed.data.supplierContact;
 
-  const [product] = await db
-    .update(productsTable)
-    .set(updateValues)
-    .where(eq(productsTable.id, params.data.id))
-    .returning();
+  let product: typeof productsTable.$inferSelect | undefined;
+  try {
+    product = await db.transaction(async (tx) => {
+      const [current] = await tx.select().from(productsTable)
+        .where(eq(productsTable.id, params.data.id)).for("update");
+      if (!current) return undefined;
+      const { price, priceValidFrom } = parsed.data;
+      // Без даты неизменённая цена в форме карточки ничего не записывает.
+      if (price !== undefined && (priceValidFrom || price !== Number(current.price))) {
+        const validFrom = priceValidFrom ? priceValidFrom.toISOString().slice(0, 10) : todayLocalISO();
+        const { oldPrice } = await setProductPrice(tx, current.id, price, validFrom, req.appUser?.id ?? null);
+        res.locals.auditMeta = { product: current.name, validFrom, before: oldPrice, after: price };
+      }
+      if (Object.keys(updateValues).length) {
+        await tx.update(productsTable).set(updateValues).where(eq(productsTable.id, current.id));
+      }
+      const [updated] = await tx.select().from(productsTable).where(eq(productsTable.id, current.id));
+      return updated;
+    });
+  } catch (error) {
+    if (error instanceof PriceDateError) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    throw error;
+  }
 
   if (!product) {
     res.status(404).json({ error: "Product not found" });
@@ -213,10 +238,19 @@ router.delete("/products/:id", canEditProducts, async (req, res): Promise<void> 
     return;
   }
 
-  const [product] = await db
-    .delete(productsTable)
-    .where(eq(productsTable.id, params.data.id))
-    .returning();
+  let product: typeof productsTable.$inferSelect | undefined;
+  try {
+    [product] = await db
+      .delete(productsTable)
+      .where(eq(productsTable.id, params.data.id))
+      .returning();
+  } catch (error) {
+    if (isPostgresConstraintError(error, { code: "23503", constraint: "product_set_items_product_id_products_id_fk" })) {
+      res.status(409).json({ error: "Товар входит в набор, удалить нельзя" });
+      return;
+    }
+    throw error;
+  }
 
   if (!product) {
     res.status(404).json({ error: "Product not found" });

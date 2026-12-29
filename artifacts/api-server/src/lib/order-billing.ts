@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { PgTransaction } from "drizzle-orm/pg-core";
 import {
   db, ordersTable, deliveriesTable, deliveryPhotosTable, shipmentsTable,
@@ -85,6 +85,50 @@ export function describeOrderLifecycle<
     delivery,
     summary,
   };
+}
+
+// Списки получают связанные данные за фиксированное число запросов.
+export async function loadOrderLifecycles<
+  O extends { id: string; isPaid: boolean; fulfillmentDeliveryId?: string | null },
+>(orders: O[], connection: OrderDb = db) {
+  const ids = orders.map((order) => order.id);
+  const fulfillmentIds = orders.flatMap((order) => order.fulfillmentDeliveryId ?? []);
+  if (!ids.length) return new Map<string, ReturnType<typeof describeOrderLifecycle<typeof deliveriesTable.$inferSelect, typeof orderSummariesTable.$inferSelect>>>();
+  const [shipmentRows, summaryRows, deliveryRows] = await Promise.all([
+    connection.select({ orderId: shipmentsTable.orderId }).from(shipmentsTable)
+      .where(and(inArray(shipmentsTable.orderId, ids), eq(shipmentsTable.isDeleted, false))),
+    connection.select({ orderId: orderSummaryMembersTable.orderId, summary: orderSummariesTable })
+      .from(orderSummaryMembersTable)
+      .innerJoin(orderSummariesTable, eq(orderSummariesTable.id, orderSummaryMembersTable.summaryId))
+      .where(inArray(orderSummaryMembersTable.orderId, ids)),
+    connection.select().from(deliveriesTable).where(or(
+      inArray(deliveriesTable.orderId, ids),
+      fulfillmentIds.length ? inArray(deliveriesTable.id, fulfillmentIds) : undefined,
+    )),
+  ]);
+  const photoRows = deliveryRows.length
+    ? await connection.selectDistinct({ deliveryId: deliveryPhotosTable.deliveryId }).from(deliveryPhotosTable)
+        .where(and(
+          inArray(deliveryPhotosTable.deliveryId, deliveryRows.map((row) => row.id)),
+          isNull(deliveryPhotosTable.deletionPendingAt),
+        ))
+    : [];
+  const shipped = new Set(shipmentRows.map((row) => row.orderId));
+  const summaries = new Map(summaryRows.map((row) => [row.orderId, row.summary]));
+  const byId = new Map(deliveryRows.map((row) => [row.id, row]));
+  const byOrder = new Map(deliveryRows.flatMap((row) => (row.orderId ? [[row.orderId, row] as const] : [])));
+  const withPhoto = new Set(photoRows.map((row) => row.deliveryId));
+  return new Map(orders.map((order) => {
+    const reverse = byOrder.get(order.id);
+    const delivery = reverse ?? (order.fulfillmentDeliveryId ? byId.get(order.fulfillmentDeliveryId) : undefined);
+    return [order.id, describeOrderLifecycle(order, {
+      summary: summaries.get(order.id) ?? null,
+      delivery,
+      deliveryFromAdditionalOrder: !!reverse,
+      activePhoto: !!delivery && withPhoto.has(delivery.id),
+      shipped: shipped.has(order.id),
+    })] as const;
+  }));
 }
 
 export async function validFulfillmentDelivery(

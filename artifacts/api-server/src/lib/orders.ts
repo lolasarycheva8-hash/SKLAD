@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { PgTransaction } from "drizzle-orm/pg-core";
 import {
   db,
@@ -8,12 +8,8 @@ import {
   productsTable,
   orderPaymentsTable,
   ordersTable,
-  deliveriesTable,
-  deliveryPhotosTable,
-  orderSummariesTable,
-  orderSummaryMembersTable,
 } from "@workspace/db";
-import { describeOrderLifecycle, getOrderBilling } from "./order-billing";
+import { getOrderBilling, loadOrderLifecycles } from "./order-billing";
 
 type DbOrTx = typeof db | PgTransaction<any, any, any>;
 
@@ -111,9 +107,8 @@ function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
 export async function toOrderDtos(sources: { order: OrderSource; clientName: string }[]) {
   if (!sources.length) return [];
   const ids = sources.map(({ order }) => order.id);
-  const fulfillmentIds = sources.flatMap(({ order }) => order.fulfillmentDeliveryId ?? []);
 
-  const [itemRows, shippedRows, shipmentRows, paymentRows, summaryRows, deliveryRows] = await Promise.all([
+  const [itemRows, shippedRows, paymentRows, lifecycles] = await Promise.all([
     db
       .select({ item: orderItemsTable, productName: productsTable.name })
       .from(orderItemsTable)
@@ -130,10 +125,6 @@ export async function toOrderDtos(sources: { order: OrderSource; clientName: str
       .where(and(inArray(shipmentsTable.orderId, ids), eq(shipmentsTable.isDeleted, false)))
       .groupBy(shipmentsTable.orderId, shipmentItemsTable.productId),
     db
-      .select({ orderId: shipmentsTable.orderId })
-      .from(shipmentsTable)
-      .where(and(inArray(shipmentsTable.orderId, ids), eq(shipmentsTable.isDeleted, false))),
-    db
       .select({
         orderId: orderPaymentsTable.orderId,
         total: sql<string>`sum(${orderPaymentsTable.amount})`,
@@ -141,39 +132,12 @@ export async function toOrderDtos(sources: { order: OrderSource; clientName: str
       .from(orderPaymentsTable)
       .where(inArray(orderPaymentsTable.orderId, ids))
       .groupBy(orderPaymentsTable.orderId),
-    db
-      .select({ orderId: orderSummaryMembersTable.orderId, summary: orderSummariesTable })
-      .from(orderSummaryMembersTable)
-      .innerJoin(orderSummariesTable, eq(orderSummariesTable.id, orderSummaryMembersTable.summaryId))
-      .where(inArray(orderSummaryMembersTable.orderId, ids)),
-    db
-      .select()
-      .from(deliveriesTable)
-      .where(or(
-        inArray(deliveriesTable.orderId, ids),
-        fulfillmentIds.length ? inArray(deliveriesTable.id, fulfillmentIds) : undefined,
-      )),
+    loadOrderLifecycles(sources.map(({ order }) => order)),
   ]);
-  const photoRows = deliveryRows.length
-    ? await db
-        .selectDistinct({ deliveryId: deliveryPhotosTable.deliveryId })
-        .from(deliveryPhotosTable)
-        .where(and(
-          inArray(deliveryPhotosTable.deliveryId, deliveryRows.map((row) => row.id)),
-          isNull(deliveryPhotosTable.deletionPendingAt),
-        ))
-    : [];
 
   const itemsByOrder = groupBy(itemRows, (row) => row.item.orderId);
   const shippedByOrder = new Map(shippedRows.map((row) => [`${row.orderId}:${row.productId}`, Number(row.total)]));
-  const shippedOrders = new Set(shipmentRows.map((row) => row.orderId));
   const paidByOrder = new Map(paymentRows.map((row) => [row.orderId, Number(row.total)]));
-  const summaryByOrder = new Map(summaryRows.map((row) => [row.orderId, row.summary]));
-  const deliveryById = new Map(deliveryRows.map((row) => [row.id, row]));
-  const deliveryByOrder = new Map(
-    deliveryRows.flatMap((row) => (row.orderId ? [[row.orderId, row] as const] : [])),
-  );
-  const withPhoto = new Set(photoRows.map((row) => row.deliveryId));
 
   return sources.map(({ order, clientName }) => {
     const items = (itemsByOrder.get(order.id) ?? []).map((row) => {
@@ -193,16 +157,7 @@ export async function toOrderDtos(sources: { order: OrderSource; clientName: str
     const totalAmount = items.reduce((sum, item) => sum + item.quantity * item.price, 0);
     const paidAmount = paidByOrder.get(order.id) ?? 0;
     const overpaidAmount = Math.max(0, paidAmount - totalAmount);
-    const reverse = deliveryByOrder.get(order.id);
-    const found = reverse ?? (order.fulfillmentDeliveryId
-      ? deliveryById.get(order.fulfillmentDeliveryId) : undefined);
-    const lifecycle = describeOrderLifecycle(order, {
-      summary: summaryByOrder.get(order.id) ?? null,
-      delivery: found,
-      deliveryFromAdditionalOrder: !!reverse,
-      activePhoto: !!found && withPhoto.has(found.id),
-      shipped: shippedOrders.has(order.id),
-    });
+    const lifecycle = lifecycles.get(order.id)!;
   const delivery = lifecycle.delivery;
   const deliveryStatus = !delivery
     ? null

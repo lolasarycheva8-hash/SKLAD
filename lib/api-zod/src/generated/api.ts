@@ -417,6 +417,14 @@ export const ListProductsQueryParams = zod.object({
 });
 
 export const ListProductsResponseItem = zod.object({
+  priceHistory: zod
+    .array(
+      zod.object({
+        price: zod.number(),
+        validFrom: zod.string(),
+      }),
+    )
+    .optional(),
   id: zod.string(),
   name: zod.string(),
   sku: zod.string(),
@@ -453,6 +461,14 @@ export const CreateProductBody = zod.object({
 });
 
 export const CreateProductResponse = zod.object({
+  priceHistory: zod
+    .array(
+      zod.object({
+        price: zod.number(),
+        validFrom: zod.string(),
+      }),
+    )
+    .optional(),
   id: zod.string(),
   name: zod.string(),
   sku: zod.string(),
@@ -478,25 +494,52 @@ export const CreateProductResponse = zod.object({
 export const CreateProductsBulkBody = zod.object({
   items: zod
     .array(
-      zod.object({
-        name: zod.string(),
-        sku: zod.string(),
-        unit: zod.string(),
-        purchasePrice: zod.number().optional(),
-        price: zod.number(),
-        categoryId: zod.string().nullish(),
-        minStock: zod.number().optional(),
-        supplier: zod.string().nullish(),
-        supplierContact: zod.string().nullish(),
-        initialStock: zod.number().optional(),
-      }),
+      zod
+        .object({
+          name: zod.string(),
+          sku: zod.string(),
+          unit: zod.string(),
+          purchasePrice: zod.number().optional(),
+          price: zod.number(),
+          categoryId: zod.string().nullish(),
+          minStock: zod.number().optional(),
+          supplier: zod.string().nullish(),
+          supplierContact: zod.string().nullish(),
+          initialStock: zod.number().optional(),
+        })
+        .and(
+          zod.object({
+            priceValidFrom: zod.coerce.date().optional(),
+          }),
+        ),
     )
     .min(1),
+  dryRun: zod
+    .boolean()
+    .optional()
+    .describe("Посчитать изменения цен, ничего не сохраняя."),
 });
 
 export const CreateProductsBulkResponse = zod.object({
+  priceChanges: zod.array(
+    zod.object({
+      name: zod.string(),
+      sku: zod.string(),
+      oldPrice: zod.number(),
+      newPrice: zod.number(),
+      validFrom: zod.string(),
+    }),
+  ),
   products: zod.array(
     zod.object({
+      priceHistory: zod
+        .array(
+          zod.object({
+            price: zod.number(),
+            validFrom: zod.string(),
+          }),
+        )
+        .optional(),
       id: zod.string(),
       name: zod.string(),
       sku: zod.string(),
@@ -527,6 +570,14 @@ export const GetProductParams = zod.object({
 });
 
 export const GetProductResponse = zod.object({
+  priceHistory: zod
+    .array(
+      zod.object({
+        price: zod.number(),
+        validFrom: zod.string(),
+      }),
+    )
+    .optional(),
   id: zod.string(),
   name: zod.string(),
   sku: zod.string(),
@@ -562,9 +613,18 @@ export const UpdateProductBody = zod.object({
   minStock: zod.number().optional(),
   supplier: zod.string().nullish(),
   supplierContact: zod.string().nullish(),
+  priceValidFrom: zod.coerce.date().optional(),
 });
 
 export const UpdateProductResponse = zod.object({
+  priceHistory: zod
+    .array(
+      zod.object({
+        price: zod.number(),
+        validFrom: zod.string(),
+      }),
+    )
+    .optional(),
   id: zod.string(),
   name: zod.string(),
   sku: zod.string(),
@@ -6468,12 +6528,17 @@ export const PreviewInvoicesResponse = zod.object({
           purchasePrice: zod.number(),
           belowCost: zod.boolean(),
           orderPrices: zod.array(zod.number()),
+          source: zod.enum(["set", "order"]),
         }),
       ),
       goodsAmount: zod.number(),
       pointKey: zod.string(),
       goodsInvoice: zod.string().nullable(),
       serviceInvoice: zod.string().nullable(),
+      goodsBlockerReason: zod.string().nullable(),
+      setName: zod.string().nullable(),
+      compositionChanged: zod.boolean(),
+      overlap: zod.array(zod.string()),
     }),
   ),
   payers: zod.array(
@@ -6496,6 +6561,256 @@ export const PreviewInvoicesResponse = zod.object({
   additionalOrderAmount: zod
     .number()
     .min(previewInvoicesResponseAdditionalOrderAmountMin),
+});
+
+/**
+ * @summary listProductSets
+ */
+export const ListProductSetsResponse = zod.object({
+  sets: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      name: zod.string(),
+      deliveryType: zod.string(),
+      archived: zod.boolean(),
+      versions: zod.array(
+        zod.object({
+          validFrom: zod.string(),
+          items: zod.array(
+            zod.object({
+              productId: zod.string().uuid(),
+              name: zod.string(),
+              unit: zod.string(),
+              quantity: zod.number(),
+              price: zod.number(),
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+  assignments: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      deliveryType: zod.string(),
+      clientId: zod.string().uuid().nullable(),
+      siteId: zod.string().uuid().nullable(),
+      target: zod.string(),
+      setId: zod.string().uuid().nullable(),
+      setName: zod.string().nullable(),
+      validFrom: zod.string(),
+    }),
+  ),
+});
+
+/**
+ * @summary createProductSet
+ */
+export const CreateProductSetBody = zod.object({
+  name: zod.string(),
+  deliveryType: zod.enum(["коробочка", "открывашка"]),
+  validFrom: zod.coerce.date(),
+  items: zod.array(
+    zod.object({
+      productId: zod.string().uuid(),
+      quantity: zod.number(),
+    }),
+  ),
+});
+
+export const CreateProductSetResponse = zod.object({
+  id: zod.string().uuid(),
+  name: zod.string(),
+  deliveryType: zod.string(),
+  archived: zod.boolean(),
+  versions: zod.array(
+    zod.object({
+      validFrom: zod.string(),
+      items: zod.array(
+        zod.object({
+          productId: zod.string().uuid(),
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+          price: zod.number(),
+        }),
+      ),
+    }),
+  ),
+});
+
+/**
+ * @summary assignProductSet
+ */
+export const AssignProductSetBody = zod.object({
+  setId: zod.string().uuid().nullish(),
+  deliveryType: zod.enum(["коробочка", "открывашка"]),
+  clientId: zod.string().uuid().nullish(),
+  siteIds: zod.array(zod.string().uuid()).optional(),
+  validFrom: zod.coerce.date(),
+});
+
+export const AssignProductSetResponse = zod.object({
+  updated: zod.number(),
+});
+
+/**
+ * @summary importProductSets
+ */
+export const ImportProductSetsBody = zod.object({
+  dryRun: zod.boolean(),
+  sets: zod.array(
+    zod.object({
+      row: zod.number(),
+      set: zod.string(),
+      deliveryType: zod.string(),
+      product: zod.string(),
+      sku: zod.string().optional(),
+      quantity: zod.number(),
+      validFrom: zod.coerce.date().nullish(),
+    }),
+  ),
+  assignments: zod.array(
+    zod.object({
+      row: zod.number(),
+      set: zod.string(),
+      client: zod.string().optional(),
+      site: zod.string().optional(),
+      validFrom: zod.coerce.date().nullish(),
+    }),
+  ),
+});
+
+export const ImportProductSetsResponse = zod.object({
+  saved: zod.boolean(),
+  errors: zod.array(zod.string()),
+  missingProducts: zod.array(
+    zod.object({
+      row: zod.number(),
+      set: zod.string(),
+      product: zod.string(),
+    }),
+  ),
+  sets: zod.array(
+    zod.object({
+      name: zod.string(),
+      deliveryType: zod.string(),
+      validFrom: zod.string(),
+      itemCount: zod.number(),
+      status: zod.enum(["new", "changed", "same", "skipped"]),
+    }),
+  ),
+  assignments: zod.array(
+    zod.object({
+      set: zod.string(),
+      target: zod.string(),
+      validFrom: zod.string(),
+    }),
+  ),
+});
+
+/**
+ * @summary updateProductSet
+ */
+export const UpdateProductSetParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const UpdateProductSetBody = zod.object({
+  name: zod.string().optional(),
+  archived: zod.boolean().optional(),
+  validFrom: zod.coerce.date().optional(),
+  items: zod
+    .array(
+      zod.object({
+        productId: zod.string().uuid(),
+        quantity: zod.number(),
+      }),
+    )
+    .optional(),
+});
+
+export const UpdateProductSetResponse = zod.object({
+  id: zod.string().uuid(),
+  name: zod.string(),
+  deliveryType: zod.string(),
+  archived: zod.boolean(),
+  versions: zod.array(
+    zod.object({
+      validFrom: zod.string(),
+      items: zod.array(
+        zod.object({
+          productId: zod.string().uuid(),
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+          price: zod.number(),
+        }),
+      ),
+    }),
+  ),
+});
+
+/**
+ * @summary getDeliveryComposition
+ */
+export const GetDeliveryCompositionParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const GetDeliveryCompositionResponse = zod.object({
+  deliveryId: zod.string().uuid(),
+  siteName: zod.string(),
+  deliveryType: zod.string(),
+  actualDate: zod.string(),
+  setId: zod.string().uuid().nullable(),
+  setName: zod.string().nullable(),
+  overridden: zod.boolean(),
+  items: zod.array(
+    zod.object({
+      productId: zod.string().uuid(),
+      name: zod.string(),
+      quantity: zod.number(),
+      price: zod.number(),
+    }),
+  ),
+});
+
+/**
+ * @summary setDeliveryComposition
+ */
+export const SetDeliveryCompositionParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const SetDeliveryCompositionBody = zod.object({
+  setId: zod.string().uuid().nullish(),
+  items: zod
+    .array(
+      zod.object({
+        productId: zod.string().uuid(),
+        quantity: zod.number(),
+      }),
+    )
+    .nullish(),
+});
+
+export const SetDeliveryCompositionResponse = zod.object({
+  deliveryId: zod.string().uuid(),
+  siteName: zod.string(),
+  deliveryType: zod.string(),
+  actualDate: zod.string(),
+  setId: zod.string().uuid().nullable(),
+  setName: zod.string().nullable(),
+  overridden: zod.boolean(),
+  items: zod.array(
+    zod.object({
+      productId: zod.string().uuid(),
+      name: zod.string(),
+      quantity: zod.number(),
+      price: zod.number(),
+    }),
+  ),
 });
 
 /**

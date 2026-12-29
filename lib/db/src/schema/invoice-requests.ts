@@ -128,6 +128,10 @@ export const invoiceRequestDeliveriesTable = pgTable(
     // Что именно держит строка: товар этой доставки и/или услугу доставки за точку.
     goods: boolean("goods").notNull().default(true),
     service: boolean("service").notNull().default(false),
+    // Что взято из доставки в счёт: товар, количество, цена, источник.
+    composition: jsonb("composition").$type<{
+      productId: string; name: string; quantity: number; unitPrice: number; source: "set" | "order";
+    }[]>(),
     releasedAt: timestamp("released_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },

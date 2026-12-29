@@ -40,6 +40,7 @@ import MySites from "@/pages/my-sites";
 import Inventory from "@/pages/inventory";
 import Stock from "@/pages/stock";
 import { InvoiceDetailPage, InvoicesPage } from "@/pages/invoices";
+import ProductSetsPage from "@/pages/sets";
 import { PermissionsProvider, usePermissions } from "@/hooks/use-permissions";
 import type { Section } from "@workspace/api-client-react";
 
@@ -356,6 +357,7 @@ function AuthenticatedApp() {
           <Route path="/shipments/:id"><SectionOnly section="shipments" component={ShipmentDetail} /></Route>
           <Route path="/inventory"><SectionOnly section="inventory" component={Inventory} /></Route>
           <Route path="/stock"><AdminOnly component={Stock} /></Route>
+          <Route path="/sets"><InvoiceAccess component={ProductSetsPage} /></Route>
           <Route path="/invoices/:id"><InvoiceAccess component={InvoiceDetailPage} /></Route>
           <Route path="/invoices"><InvoiceAccess component={InvoicesPage} /></Route>
           <Route path="/users">

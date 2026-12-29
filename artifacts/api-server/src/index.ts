@@ -5,7 +5,7 @@ import { backfillLegacyReviewAuthorNames } from "./lib/backfill-legacy-review-au
 import { archiveBadYearDeliveries } from "./lib/archive-bad-year-deliveries";
 import { backfillAutumnOrderDeliveries } from "./lib/backfill-autumn-order-deliveries";
 import { logger } from "./lib/logger";
-import { applyPriceUpdate } from "./lib/price-list-2026-12";
+import { applyPriceUpdate, seedPriceHistory } from "./lib/price-list-2026-12";
 import { startProductionDeliveryUploadCleanupScheduler } from "./lib/delivery-upload-cleanup-runtime";
 import {
   startBulkSiteImportSlowSignalRedelivery,
@@ -51,6 +51,11 @@ async function main() {
   const prices = await applyPriceUpdate();
   if (prices) {
     logger.info({ updated: prices.items.length, skipped: prices.skipped }, "Applied the 2026-12-01 price list");
+  }
+
+  const seededPrices = await seedPriceHistory();
+  if (seededPrices > 0) {
+    logger.info({ count: seededPrices }, "Started price history from the 2026-12-01 price list");
   }
 
   app.listen(port, (err) => {

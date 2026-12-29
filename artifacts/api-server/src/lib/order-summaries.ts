@@ -3,7 +3,7 @@ import {
   db, clientsTable, ordersTable, orderItemsTable, productsTable,
   deliveriesTable, orderSummariesTable, orderSummaryMembersTable, orderSummaryItemsTable,
 } from "@workspace/db";
-import { effectiveOrderMonth, getOrderLifecycle, type OrderDb } from "./order-billing";
+import { effectiveOrderMonth, loadOrderLifecycles, type OrderDb } from "./order-billing";
 import { groupBillingLines, validBillingPeriod, type OrderStatus } from "./order-lifecycle";
 
 type Period = { clientId: string; periodFrom: string; periodTo: string };
@@ -52,8 +52,9 @@ export async function previewSummary(input: Period, connection: OrderDb = db) {
   if (!sources.length) throw new BillingError(409, "В выбранном периоде нет заказов");
   const orders: { id: string; number: string }[] = [];
   const blockers: Blocker[] = [];
+  const lifecycles = await loadOrderLifecycles(sources, connection);
   for (const source of sources) {
-    const lifecycle = await getOrderLifecycle(source, connection);
+    const lifecycle = lifecycles.get(source.id)!;
     const identity = { id: source.id, number: lifecycle.orderNumber };
     if (lifecycle.status === "delivered") orders.push(identity);
     else blockers.push({

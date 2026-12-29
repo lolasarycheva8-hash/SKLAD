@@ -127,7 +127,9 @@ router.post("/goods-receipts", canEditReceipts, async (req, res): Promise<void> 
 
       let product: typeof productsTable.$inferSelect;
 
-      if (existing && Number(existing.price) === item.price) {
+      // Поступление меняет остаток и закупочную цену. Цена продажи меняется
+      // только в карточке товара, поэтому новую карточку из-за неё не создаём.
+      if (existing) {
         [product] = await tx
           .update(productsTable)
           .set({
@@ -142,22 +144,19 @@ router.post("/goods-receipts", canEditReceipts, async (req, res): Promise<void> 
           .where(eq(productsTable.id, existing.id))
           .returning();
       } else {
-        const baseSku = item.sku || existing?.sku || item.name;
-        const sku = await generateUniqueSku(baseSku);
+        const sku = await generateUniqueSku(item.sku || item.name);
         [product] = await tx
           .insert(productsTable)
           .values({
             name: item.name,
             sku,
             unit: item.unit,
-            purchasePrice: String(item.purchasePrice ?? existing?.purchasePrice ?? 0),
+            purchasePrice: String(item.purchasePrice ?? 0),
             price: String(item.price),
-            categoryId: (item.categoryId !== undefined ? item.categoryId : existing?.categoryId) ?? null,
-            minStock: String(item.minStock ?? existing?.minStock ?? 0),
-            supplier: (item.supplier !== undefined ? item.supplier : existing?.supplier) ?? null,
-            supplierContact:
-              (item.supplierContact !== undefined ? item.supplierContact : existing?.supplierContact) ??
-              null,
+            categoryId: item.categoryId ?? null,
+            minStock: String(item.minStock ?? 0),
+            supplier: item.supplier ?? null,
+            supplierContact: item.supplierContact ?? null,
           })
           .returning();
       }

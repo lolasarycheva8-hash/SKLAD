@@ -2,6 +2,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { db, productsTable, movementsTable, categoriesTable } from "@workspace/db";
 import { CreateProductsBulkBody, CreateProductsBulkResponse } from "@workspace/api-zod";
 import { toProductDto } from "./products";
+import { loadPriceHistory, PRICE_HISTORY_START, priceOn, setProductPrice } from "./product-prices";
+import { todayLocalISO } from "./deliveries";
 
 export class ProductImportError extends Error {
   constructor(message: string, public status: number = 400) {
@@ -11,7 +13,14 @@ export class ProductImportError extends Error {
 
 type Input = typeof CreateProductsBulkBody._output;
 
-export async function importProducts(input: Input) {
+// Откатывает транзакцию предпросмотра вместе с посчитанным результатом.
+class ImportPreview extends Error {
+  constructor(readonly result: typeof CreateProductsBulkResponse._output) {
+    super("preview");
+  }
+}
+
+export async function importProducts(input: Input, userId: string | null = null) {
   const seen = new Map<string, number>();
   const items = input.items.map((item, index) => {
     const name = item.name.trim();
@@ -29,7 +38,9 @@ export async function importProducts(input: Input) {
     return { ...item, name, sku, row };
   });
 
-  return db.transaction(async (tx) => {
+  const today = todayLocalISO();
+  const run = () => db.transaction(async (tx) => {
+    const priceChanges: { name: string; sku: string; oldPrice: number; newPrice: number; validFrom: string }[] = [];
     // Also excludes ordinary product INSERT/UPDATE/DELETE while identities are
     // resolved: advisory locks alone would not protect those other write paths.
     await tx.execute(sql`LOCK TABLE products IN SHARE ROW EXCLUSIVE MODE`);
@@ -63,7 +74,8 @@ export async function importProducts(input: Input) {
         sku: item.sku,
         unit: item.unit,
         purchasePrice: String(item.purchasePrice ?? existing?.purchasePrice ?? 0),
-        price: String(item.price),
+        // Цену существующего товара меняет setProductPrice с датой начала.
+        price: existing ? existing.price : String(item.price),
         categoryId: item.categoryId ?? existing?.categoryId ?? null,
         minStock: String(item.minStock ?? existing?.minStock ?? 0),
         supplier: item.supplier ?? existing?.supplier ?? null,
@@ -73,6 +85,19 @@ export async function importProducts(input: Input) {
         ? await tx.update(productsTable).set(values).where(eq(productsTable.id, existing.id)).returning()
         : await tx.insert(productsTable).values(values).returning();
       resolvedRows.set(product.id, item.row);
+      if (existing) {
+        const validFrom = item.priceValidFrom ? item.priceValidFrom.toISOString().slice(0, 10) : today;
+        const history = (await loadPriceHistory([existing.id], tx)).get(existing.id);
+        const oldPrice = priceOn(history, Number(existing.price), validFrom < PRICE_HISTORY_START ? PRICE_HISTORY_START : validFrom);
+        if (oldPrice !== item.price) {
+          if (validFrom < PRICE_HISTORY_START) {
+            throw new ProductImportError(`Строка ${item.row}: цену можно задать с 01.12.2026 и позже. Ничего не сохранено.`);
+          }
+          const changed = await setProductPrice(tx, existing.id, item.price, validFrom, userId);
+          product.price = changed.cardPrice.toFixed(2);
+          priceChanges.push({ name: product.name, sku: product.sku, oldPrice, newPrice: item.price, validFrom });
+        }
+      }
       if (existing) updated++;
       else {
         created++;
@@ -94,6 +119,14 @@ export async function importProducts(input: Input) {
       products.push(toProductDto(product, category?.name ?? null, Number(stock.total)));
     }
     // Validate before COMMIT so a malformed response cannot leave a saved batch.
-    return CreateProductsBulkResponse.parse({ products, created, updated });
+    const result = CreateProductsBulkResponse.parse({ products, created, updated, priceChanges });
+    if (input.dryRun) throw new ImportPreview(result);
+    return result;
   });
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof ImportPreview) return error.result;
+    throw error;
+  }
 }

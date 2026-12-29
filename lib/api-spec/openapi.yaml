@@ -2861,6 +2861,112 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/InvoicePreview"
+  /product-sets:
+    get:
+      operationId: listProductSets
+      tags: [sets]
+      summary: listProductSets
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProductSetCatalog"}
+    post:
+      operationId: createProductSet
+      tags: [sets]
+      summary: createProductSet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProductSetInput"}
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProductSet"}
+  /product-sets/assignments:
+    post:
+      operationId: assignProductSet
+      tags: [sets]
+      summary: assignProductSet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProductSetAssignmentInput"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProductSetAssignResult"}
+  /product-sets/import:
+    post:
+      operationId: importProductSets
+      tags: [sets]
+      summary: importProductSets
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProductSetImportInput"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProductSetImportResult"}
+  /product-sets/{id}:
+    patch:
+      operationId: updateProductSet
+      tags: [sets]
+      summary: updateProductSet
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProductSetPatch"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProductSet"}
+  /invoices/deliveries/{id}/composition:
+    get:
+      operationId: getDeliveryComposition
+      tags: [invoices]
+      summary: getDeliveryComposition
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DeliveryComposition"}
+    put:
+      operationId: setDeliveryComposition
+      tags: [invoices]
+      summary: setDeliveryComposition
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DeliveryCompositionInput"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DeliveryComposition"}
   /invoices/legacy-orders:
     get:
       operationId: listInvoiceLegacyOrders
@@ -3576,6 +3682,9 @@ components:
     Product:
       type: object
       properties:
+        priceHistory:
+          type: array
+          items: {$ref: "#/components/schemas/ProductPrice"}
         id:
           type: string
         name:
@@ -3815,13 +3924,25 @@ components:
           type: array
           minItems: 1
           items:
-            $ref: "#/components/schemas/CreateProductInput"
+            allOf:
+              - $ref: "#/components/schemas/CreateProductInput"
+              - type: object
+                properties:
+                  priceValidFrom:
+                    type: string
+                    format: date
+        dryRun:
+          type: boolean
+          description: Посчитать изменения цен, ничего не сохраняя.
       required: [items]
 
     ProductImportResult:
       type: object
-      required: [products, created, updated]
+      required: [products, created, updated, priceChanges]
       properties:
+        priceChanges:
+          type: array
+          items: {$ref: "#/components/schemas/ProductPriceChange"}
         products:
           type: array
           items:
@@ -3855,6 +3976,9 @@ components:
         supplierContact:
           type: string
           nullable: true
+        priceValidFrom:
+          type: string
+          format: date
 
     Site:
       type: object
@@ -4967,6 +5091,7 @@ components:
           purchasePrice,
           belowCost,
           orderPrices,
+          source,
         ]
       properties:
         productId: {type: string, format: uuid}
@@ -4980,6 +5105,183 @@ components:
         orderPrices:
           type: array
           items: {type: number}
+        source: {type: string, enum: [set, order]}
+    ProductPrice:
+      type: object
+      required: [price, validFrom]
+      properties:
+        price: {type: number}
+        validFrom: {type: string}
+    ProductSetItemInput:
+      type: object
+      required: [productId, quantity]
+      properties:
+        productId: {type: string, format: uuid}
+        quantity: {type: number}
+    ProductSetItem:
+      type: object
+      required: [productId, name, unit, quantity, price]
+      properties:
+        productId: {type: string, format: uuid}
+        name: {type: string}
+        unit: {type: string}
+        quantity: {type: number}
+        price: {type: number}
+    ProductSetVersion:
+      type: object
+      required: [validFrom, items]
+      properties:
+        validFrom: {type: string}
+        items: {type: array, items: {$ref: "#/components/schemas/ProductSetItem"}}
+    ProductSet:
+      type: object
+      required: [id, name, deliveryType, archived, versions]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        deliveryType: {type: string}
+        archived: {type: boolean}
+        versions: {type: array, items: {$ref: "#/components/schemas/ProductSetVersion"}}
+    ProductSetAssignment:
+      type: object
+      required: [id, deliveryType, clientId, siteId, target, setId, setName, validFrom]
+      properties:
+        id: {type: string, format: uuid}
+        deliveryType: {type: string}
+        clientId: {type: [string, "null"], format: uuid}
+        siteId: {type: [string, "null"], format: uuid}
+        target: {type: string}
+        setId: {type: [string, "null"], format: uuid}
+        setName: {type: [string, "null"]}
+        validFrom: {type: string}
+    ProductSetCatalog:
+      type: object
+      required: [sets, assignments]
+      properties:
+        sets: {type: array, items: {$ref: "#/components/schemas/ProductSet"}}
+        assignments: {type: array, items: {$ref: "#/components/schemas/ProductSetAssignment"}}
+    ProductSetInput:
+      type: object
+      required: [name, deliveryType, validFrom, items]
+      properties:
+        name: {type: string}
+        deliveryType: {type: string, enum: ["коробочка", "открывашка"]}
+        validFrom: {type: string, format: date}
+        items: {type: array, items: {$ref: "#/components/schemas/ProductSetItemInput"}}
+    ProductSetPatch:
+      type: object
+      properties:
+        name: {type: string}
+        archived: {type: boolean}
+        validFrom: {type: string, format: date}
+        items: {type: array, items: {$ref: "#/components/schemas/ProductSetItemInput"}}
+    ProductSetAssignmentInput:
+      type: object
+      required: [deliveryType, validFrom]
+      properties:
+        setId: {type: [string, "null"], format: uuid}
+        deliveryType: {type: string, enum: ["коробочка", "открывашка"]}
+        clientId: {type: [string, "null"], format: uuid}
+        siteIds: {type: array, items: {type: string, format: uuid}}
+        validFrom: {type: string, format: date}
+    ProductSetAssignResult:
+      type: object
+      required: [updated]
+      properties:
+        updated: {type: integer}
+    ProductSetImportRow:
+      type: object
+      required: [row, set, deliveryType, product, quantity]
+      properties:
+        row: {type: integer}
+        set: {type: string}
+        deliveryType: {type: string}
+        product: {type: string}
+        sku: {type: string}
+        quantity: {type: number}
+        validFrom: {type: [string, "null"], format: date}
+    ProductSetImportAssignmentRow:
+      type: object
+      required: [row, set]
+      properties:
+        row: {type: integer}
+        set: {type: string}
+        client: {type: string}
+        site: {type: string}
+        validFrom: {type: [string, "null"], format: date}
+    ProductSetImportInput:
+      type: object
+      required: [dryRun, sets, assignments]
+      properties:
+        dryRun: {type: boolean}
+        sets: {type: array, items: {$ref: "#/components/schemas/ProductSetImportRow"}}
+        assignments: {type: array, items: {$ref: "#/components/schemas/ProductSetImportAssignmentRow"}}
+    ProductSetImportMissing:
+      type: object
+      required: [row, set, product]
+      properties:
+        row: {type: integer}
+        set: {type: string}
+        product: {type: string}
+    ProductSetImportSet:
+      type: object
+      required: [name, deliveryType, validFrom, itemCount, status]
+      properties:
+        name: {type: string}
+        deliveryType: {type: string}
+        validFrom: {type: string}
+        itemCount: {type: integer}
+        status: {type: string, enum: [new, changed, same, skipped]}
+    ProductSetImportAssignment:
+      type: object
+      required: [set, target, validFrom]
+      properties:
+        set: {type: string}
+        target: {type: string}
+        validFrom: {type: string}
+    ProductSetImportResult:
+      type: object
+      required: [saved, errors, missingProducts, sets, assignments]
+      properties:
+        saved: {type: boolean}
+        errors: {type: array, items: {type: string}}
+        missingProducts: {type: array, items: {$ref: "#/components/schemas/ProductSetImportMissing"}}
+        sets: {type: array, items: {$ref: "#/components/schemas/ProductSetImportSet"}}
+        assignments: {type: array, items: {$ref: "#/components/schemas/ProductSetImportAssignment"}}
+    DeliveryCompositionItem:
+      type: object
+      required: [productId, name, quantity, price]
+      properties:
+        productId: {type: string, format: uuid}
+        name: {type: string}
+        quantity: {type: number}
+        price: {type: number}
+    DeliveryComposition:
+      type: object
+      required: [deliveryId, siteName, deliveryType, actualDate, setId, setName, overridden, items]
+      properties:
+        deliveryId: {type: string, format: uuid}
+        siteName: {type: string}
+        deliveryType: {type: string}
+        actualDate: {type: string}
+        setId: {type: [string, "null"], format: uuid}
+        setName: {type: [string, "null"]}
+        overridden: {type: boolean}
+        items: {type: array, items: {$ref: "#/components/schemas/DeliveryCompositionItem"}}
+    DeliveryCompositionInput:
+      type: object
+      properties:
+        setId: {type: [string, "null"], format: uuid}
+        items: {type: [array, "null"], items: {$ref: "#/components/schemas/ProductSetItemInput"}}
+    ProductPriceChange:
+      type: object
+      required: [name, sku, oldPrice, newPrice, validFrom]
+      properties:
+        name: {type: string}
+        sku: {type: string}
+        oldPrice: {type: number}
+        newPrice: {type: number}
+        validFrom: {type: string}
     InvoicePreviewDelivery:
       type: object
       required:
@@ -5005,6 +5307,10 @@ components:
           pointKey,
           goodsInvoice,
           serviceInvoice,
+          goodsBlockerReason,
+          setName,
+          compositionChanged,
+          overlap,
         ]
       properties:
         id: {type: string, format: uuid}
@@ -5030,6 +5336,12 @@ components:
         pointKey: {type: string}
         goodsInvoice: {type: [string, "null"]}
         serviceInvoice: {type: [string, "null"]}
+        goodsBlockerReason: {type: [string, "null"]}
+        setName: {type: [string, "null"]}
+        compositionChanged: {type: boolean}
+        overlap:
+          type: array
+          items: {type: string}
     InvoicePreview:
       type: object
       required:

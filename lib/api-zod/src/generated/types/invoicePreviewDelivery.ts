@@ -35,4 +35,10 @@ export interface InvoicePreviewDelivery {
   goodsInvoice: string | null;
   /** @nullable */
   serviceInvoice: string | null;
+  /** @nullable */
+  goodsBlockerReason: string | null;
+  /** @nullable */
+  setName: string | null;
+  compositionChanged: boolean;
+  overlap: string[];
 }

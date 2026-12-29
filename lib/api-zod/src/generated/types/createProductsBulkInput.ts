@@ -5,9 +5,11 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
-import type { CreateProductInput } from "./createProductInput";
+import type { CreateProductsBulkInputItemsItem } from "./createProductsBulkInputItemsItem";
 
 export interface CreateProductsBulkInput {
   /** @minItems 1 */
-  items: CreateProductInput[];
+  items: CreateProductsBulkInputItemsItem[];
+  /** Посчитать изменения цен, ничего не сохраняя. */
+  dryRun?: boolean;
 }

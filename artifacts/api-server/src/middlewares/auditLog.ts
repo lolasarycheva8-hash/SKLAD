@@ -67,13 +67,14 @@ export function auditLog(req: Request, res: Response, next: NextFunction): void 
         entityId,
         path,
         statusCode: res.statusCode,
+        // Маршрут может записать вместо тела запроса «было» и «стало».
         meta: req.authActor
           ? {
-              ...(body === undefined ? {} : { requestBody: body }),
+              ...(res.locals.auditMeta ?? (body === undefined ? {} : { requestBody: body })),
               impersonatedUserId: effectiveUser.id,
               impersonatedUserEmail: effectiveUser.email,
             }
-          : body ?? null,
+          : res.locals.auditMeta ?? body ?? null,
       })
       .catch((err) => {
         req.log?.error({ err }, "Failed to write audit log entry");

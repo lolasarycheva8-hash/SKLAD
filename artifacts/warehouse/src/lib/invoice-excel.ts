@@ -184,7 +184,9 @@ function sheetTitle(request: InvoiceRequest): string {
       request.deliveries
         .filter((delivery) => delivery.goods)
         .map((delivery) =>
-          /^доп/i.test(delivery.deliveryType) ? "допы" : delivery.deliveryType,
+          /^доп/i.test(delivery.deliveryType) ? "допы"
+            : delivery.deliveryType === "коробочка" ? "абон"
+            : delivery.deliveryType === "открывашка" ? "откр" : delivery.deliveryType,
         ),
     ),
   ].join(", ");

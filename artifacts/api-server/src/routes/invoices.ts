@@ -11,6 +11,10 @@ import {
   CancelInvoiceResponse,
   CreateInvoiceBody,
   CreateInvoiceResponse,
+  GetDeliveryCompositionParams,
+  GetDeliveryCompositionResponse,
+  SetDeliveryCompositionBody,
+  SetDeliveryCompositionResponse,
   GetInvoiceParams,
   GetInvoiceResponse,
   GetInvoiceSettingsResponse,
@@ -34,6 +38,7 @@ import {
   UpdateInvoiceSettingsBody,
   UpdateInvoiceSettingsResponse,
 } from "@workspace/api-zod";
+import { getDeliveryComposition, ProductSetError, setDeliveryComposition } from "../lib/product-sets";
 import { parseInvoicePreviewQuery } from "../lib/invoice-query";
 import { isPostgresConstraintError } from "../lib/postgres-errors";
 import { requireInvoiceAccess } from "../middlewares/requireInvoiceAccess";
@@ -71,7 +76,7 @@ function isReservationConflict(error: unknown): boolean {
 }
 
 function respondWithServiceError(res: Response, error: unknown): boolean {
-  if (error instanceof InvoiceServiceError) {
+  if (error instanceof InvoiceServiceError || error instanceof ProductSetError) {
     res.status(error.status).json({ error: error.message });
     return true;
   }
@@ -192,6 +197,34 @@ router.get(
       dateTo: invoiceDateOnly(query.data.dateTo),
     });
     res.json(PreviewInvoicesResponse.parse(result));
+  }),
+);
+
+router.get(
+  "/invoices/deliveries/:id/composition",
+  asyncRoute(async (req, res): Promise<void> => {
+    const params = GetDeliveryCompositionParams.safeParse(req.params);
+    if (!params.success) {
+      res.status(400).json({ error: params.error.message });
+      return;
+    }
+    res.json(GetDeliveryCompositionResponse.parse(await getDeliveryComposition(params.data.id)));
+  }),
+);
+
+router.put(
+  "/invoices/deliveries/:id/composition",
+  asyncRoute(async (req, res): Promise<void> => {
+    const params = GetDeliveryCompositionParams.safeParse(req.params);
+    const body = SetDeliveryCompositionBody.safeParse(req.body);
+    if (!params.success || !body.success) {
+      res.status(400).json({ error: (params.error ?? body.error)!.message });
+      return;
+    }
+    const change = { setId: body.data.setId ?? null, items: body.data.items ?? null };
+    const { composition, journal } = await setDeliveryComposition(params.data.id, change, req.appUser?.id ?? null);
+    res.locals.auditMeta = journal;
+    res.json(SetDeliveryCompositionResponse.parse(composition));
   }),
 );
 

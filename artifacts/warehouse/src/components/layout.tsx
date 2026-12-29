@@ -104,7 +104,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         (item) => isAdmin || (!!item.section && canView(item.section)),
       ),
       ...(user?.role === "admin" || user?.role === "logistician" || user?.role === "manager"
-        ? [{ href: "/invoices", label: "Счета", icon: ReceiptText }]
+        ? [{ href: "/invoices", label: "Счета", icon: ReceiptText }, { href: "/sets", label: "Наборы", icon: Boxes }]
         : []),
       ...(isAdmin
         ? [STOCK_NAV_ITEM, DELIVERY_TYPES_NAV_ITEM, ADMIN_NAV_ITEM, AUDIT_NAV_ITEM]

@@ -282,22 +282,24 @@ test("Stage A invoices snapshot card prices, count points once, lock, and releas
 
     // Раздельный резерв: товар по доставке, услуга по точке и только один раз.
     await cancelInvoiceRequest(reissued.id, "Делим на два счёта");
-    // Коробочка без набора стоит 0 ₽ и не должна занимать доставки, даже вместе с допами.
+    // Коробочка без набора не имеет товара и не должна занимать доставки, даже вместе с допами.
     const [box] = await db
       .insert(deliveriesTable)
       .values({ siteId: site.id, deliveryType: "коробочка", actualDate: "2026-12-06" })
       .returning({ id: deliveriesTable.id });
     created.deliveryIds.push(box.id);
-    for (const deliveryTypes of [["коробочка"], ["доп.заказ", "коробочка"]]) {
-      await assert.rejects(
-        createInvoiceRequest({ ...input, deliveryIds: undefined, deliveryTypes }, user.id),
-        (error: unknown) => error instanceof InvoiceServiceError && error.status === 409 && /на 0 ₽: «коробочка»/.test(error.message),
-      );
-    }
+    const boxInput = { ...input, deliveryIds: undefined, withDelivery: false };
+    await assert.rejects(
+      createInvoiceRequest({ ...boxInput, deliveryTypes: ["коробочка"] }, user.id),
+      (error: unknown) => error instanceof InvoiceServiceError && error.status === 409,
+    );
+    const mixed = await createInvoiceRequest({ ...boxInput, deliveryTypes: ["доп.заказ", "коробочка"] }, user.id);
+    created.invoiceIds.push(mixed.id);
     assert.equal(
       (await db.select().from(invoiceRequestDeliveriesTable).where(eq(invoiceRequestDeliveriesTable.deliveryId, box.id))).length,
       0,
     );
+    await cancelInvoiceRequest(mixed.id, "Проверка коробочки");
     await db.delete(deliveriesTable).where(eq(deliveriesTable.id, box.id));
     created.deliveryIds.pop();
     const goodsOnly = await createInvoiceRequest({ ...input, withDelivery: false }, user.id);

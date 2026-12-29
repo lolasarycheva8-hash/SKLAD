@@ -5,8 +5,10 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { ProductPrice } from "./productPrice";
 
 export interface Product {
+  priceHistory?: ProductPrice[];
   id: string;
   name: string;
   sku: string;

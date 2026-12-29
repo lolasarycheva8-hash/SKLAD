@@ -20,6 +20,9 @@ import {
   ordersTable,
   orderItemsTable,
   orderPaymentsTable,
+  deliverySetOverridesTable,
+  productSetAssignmentsTable,
+  productSetsTable,
   shipmentsTable,
   shipmentItemsTable,
 } from "@workspace/db";
@@ -530,6 +533,9 @@ router.post("/admin/clear-data", requireAdmin, async (req, res): Promise<void> =
       await tx.delete(goodsReceiptItemsTable);
       await tx.delete(goodsReceiptsTable);
       await tx.delete(movementsTable);
+      await tx.delete(deliverySetOverridesTable);
+      await tx.delete(productSetAssignmentsTable);
+      await tx.delete(productSetsTable);
       await tx.delete(deliveriesTable);
       await tx.delete(sitesTable);
       await tx.delete(productsTable);

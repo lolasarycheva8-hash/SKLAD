@@ -614,11 +614,6 @@ export default function GoodsReceipts() {
                 const selectedExisting = current.productId
                   ? productById.get(current.productId)
                   : undefined;
-                const priceChanged =
-                  !!selectedExisting &&
-                  current.price !== "" &&
-                  Number(current.price) !== selectedExisting.price;
-
                 return (
                   <div
                     className="border rounded-md p-3 space-y-3"
@@ -727,7 +722,8 @@ export default function GoodsReceipts() {
                           type="number"
                           min="0"
                           step="0.01"
-                          value={current.price}
+                          value={selectedExisting ? String(selectedExisting.price) : current.price}
+                          disabled={!!selectedExisting}
                           onChange={(e) =>
                             updateCurrent({ price: e.target.value })
                           }
@@ -749,11 +745,9 @@ export default function GoodsReceipts() {
                       </div>
                     </div>
 
-                    {priceChanged && (
-                      <p className="text-sm text-amber-700 bg-amber-50 border border-amber-300 rounded-md px-3 py-2">
-                        Цена отличается от текущей ({selectedExisting?.price} ₽)
-                        — будет создана новая карточка товара «{current.name}» с
-                        новой ценой, старая партия останется без изменений.
+                    {selectedExisting && (
+                      <p className="text-sm text-muted-foreground">
+                        Поступление меняет остаток и закупочную цену. Цена продажи меняется только в карточке товара.
                       </p>
                     )}
 

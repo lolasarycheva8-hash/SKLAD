@@ -10,6 +10,7 @@ export * from "./clients";
 export * from "./orders";
 export * from "./invoice-payers";
 export * from "./invoice-requests";
+export * from "./product-sets";
 export * from "./order-summaries";
 export * from "./order-items";
 export * from "./order-payments";

@@ -13,6 +13,7 @@ import clientsRouter from "./clients";
 import ordersRouter from "./orders";
 import orderSummariesRouter from "./order-summaries";
 import invoicesRouter from "./invoices";
+import productSetsRouter from "./product-sets";
 import shipmentsRouter from "./shipments";
 import usersRouter, { publicUsersRouter } from "./users";
 import myRouter from "./my";
@@ -26,6 +27,7 @@ import botRouter from "./bot";
 import botKeysRouter from "./bot-keys";
 import { requireAuth } from "../middlewares/requireAuth";
 import { rejectOutOfRangeDates } from "../lib/date-range";
+import { applyDuePrices } from "../lib/product-prices";
 import { auditLog } from "../middlewares/auditLog";
 
 const router: IRouter = Router();
@@ -34,6 +36,8 @@ const router: IRouter = Router();
 router.use(healthRouter);
 router.use(publicUsersRouter);
 router.use(rejectOutOfRangeDates);
+// Цены с наступившей датой должны быть в карточках до любого чтения, в том числе ботом.
+router.use((_req, _res, next) => { applyDuePrices().then(() => next(), next); });
 // External bot API authenticates with its own service keys, not Clerk.
 router.use(botRouter);
 
@@ -60,6 +64,7 @@ router.use(clientsRouter);
 router.use(ordersRouter);
 router.use(orderSummariesRouter);
 router.use(invoicesRouter);
+router.use(productSetsRouter);
 router.use(shipmentsRouter);
 router.use(inventoryRouter);
 router.use(inventoryRecordsRouter);

@@ -1,5 +1,6 @@
-import { and, eq, sql } from "drizzle-orm";
-import { auditLogTable, db, productsTable } from "@workspace/db";
+import { and, desc, eq, gt, sql } from "drizzle-orm";
+import { auditLogTable, db, productPricesTable, productsTable } from "@workspace/db";
+import { moscowDateISO } from "./calendar-month.ts";
 
 // Прайс с 01.12.2026, согласован пользователем 29.12.2026: артикул, название, было, стало.
 const PRICE_LIST: PriceRow[] = [
@@ -100,8 +101,15 @@ export async function revertPriceUpdate(
       const rows = await tx.update(productsTable).set({ price: item.before.toFixed(2) })
         .where(and(eq(productsTable.id, item.productId), eq(productsTable.price, item.after.toFixed(2))))
         .returning({ id: productsTable.id });
-      if (rows.length) items.push({ ...item, before: item.after, after: item.before });
-      else skipped.push(`${item.sku} ${item.name}`);
+      if (rows.length) {
+        items.push({ ...item, before: item.after, after: item.before });
+        // В истории цена прайса с 01.12 тоже заменяется на прежнюю.
+        await tx.update(productPricesTable).set({ price: item.before.toFixed(2) }).where(and(
+          eq(productPricesTable.productId, item.productId),
+          eq(productPricesTable.validFrom, update.validFrom),
+          eq(productPricesTable.price, item.after.toFixed(2)),
+        ));
+      } else skipped.push(`${item.sku} ${item.name}`);
     }
     await tx.insert(auditLogTable).values({
       userId: user.id, userEmail: user.email, userName: user.name ?? null,
@@ -109,5 +117,44 @@ export async function revertPriceUpdate(
       meta: { date: new Date().toISOString(), items, skipped },
     });
     return { reverted: items.length, skipped };
+  });
+}
+
+/**
+ * История цен для товаров прайса: новая цена действует с 01.12.2026. Если карточку
+ * потом поправили руками, ручная цена действует со дня правки, а не с декабря.
+ * Товары с уже начатой историей не трогаются, поэтому повторный запуск безопасен.
+ */
+export async function seedPriceHistory(update: PriceUpdate = PRICE_UPDATE) {
+  return db.transaction(async (tx) => {
+    if (await lockAndFind(tx, `${update.path}/revert`)) return 0;
+    const [applied] = await tx.select().from(auditLogTable).where(eq(auditLogTable.path, update.path)).limit(1);
+    if (!applied) return 0;
+    let seeded = 0;
+    for (const item of (applied.meta as { items: Item[] }).items) {
+      const [product] = await tx.select({ price: productsTable.price }).from(productsTable)
+        .where(eq(productsTable.id, item.productId)).for("update");
+      if (!product) continue;
+      const [existing] = await tx.select({ id: productPricesTable.id }).from(productPricesTable)
+        .where(eq(productPricesTable.productId, item.productId)).limit(1);
+      if (existing) continue;
+      await tx.insert(productPricesTable).values({
+        productId: item.productId, price: item.after.toFixed(2), validFrom: update.validFrom,
+      });
+      seeded++;
+      if (Number(product.price) === item.after) continue;
+      const [edit] = await tx.select({ at: auditLogTable.createdAt }).from(auditLogTable)
+        .where(and(
+          eq(auditLogTable.entity, "products"),
+          eq(auditLogTable.entityId, item.productId),
+          gt(auditLogTable.createdAt, applied.createdAt),
+          sql`(${auditLogTable.meta}->>'price')::numeric = ${product.price}::numeric`,
+        ))
+        .orderBy(desc(auditLogTable.createdAt)).limit(1);
+      await tx.insert(productPricesTable).values({
+        productId: item.productId, price: product.price, validFrom: moscowDateISO(edit?.at ?? new Date()),
+      });
+    }
+    return seeded;
   });
 }
