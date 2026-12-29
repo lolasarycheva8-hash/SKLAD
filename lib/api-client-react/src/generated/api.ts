@@ -144,6 +144,7 @@ import type {
   ReplaceDeliveriesBulkInput,
   RescheduleDeliveryInput,
   RestoreDelivery409,
+  RevertPriceUpdate200,
   ScheduleReviewInput,
   ScheduleReviewResult,
   SearchBotOrdersParams,
@@ -7775,6 +7776,87 @@ export const useClearAllData = <
   TContext
 > => {
   return useMutation(getClearAllDataMutationOptions(options));
+};
+
+export const getRevertPriceUpdateUrl = () => {
+  return `/api/audit/price-update/revert`;
+};
+
+/**
+ * @summary Return prices replaced by the 2026-12-01 price list (admin only)
+ */
+export const revertPriceUpdate = async (
+  options?: RequestInit,
+): Promise<RevertPriceUpdate200> => {
+  return customFetch<RevertPriceUpdate200>(getRevertPriceUpdateUrl(), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getRevertPriceUpdateMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof revertPriceUpdate>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof revertPriceUpdate>>,
+  TError,
+  void,
+  TContext
+> => {
+  const mutationKey = ["revertPriceUpdate"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof revertPriceUpdate>>,
+    void
+  > = () => {
+    return revertPriceUpdate(requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RevertPriceUpdateMutationResult = NonNullable<
+  Awaited<ReturnType<typeof revertPriceUpdate>>
+>;
+
+export type RevertPriceUpdateMutationError = ErrorType<void>;
+
+/**
+ * @summary Return prices replaced by the 2026-12-01 price list (admin only)
+ */
+export const useRevertPriceUpdate = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof revertPriceUpdate>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof revertPriceUpdate>>,
+  TError,
+  void,
+  TContext
+> => {
+  return useMutation(getRevertPriceUpdateMutationOptions(options));
 };
 
 export const getGetLegacyDriverAssignmentsUrl = () => {

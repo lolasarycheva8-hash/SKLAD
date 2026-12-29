@@ -203,6 +203,7 @@ export * from "./receiptProductLookup";
 export * from "./replaceDeliveriesBulkInput";
 export * from "./rescheduleDeliveryInput";
 export * from "./restoreDelivery409";
+export * from "./revertPriceUpdate200";
 export * from "./scheduleFileRow";
 export * from "./scheduleReviewInput";
 export * from "./scheduleReviewResult";

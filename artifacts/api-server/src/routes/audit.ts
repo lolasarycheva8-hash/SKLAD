@@ -5,7 +5,9 @@ import {
   GetDeliveryUploadCleanupHealthResponse,
   ListAuditLogQueryParams,
   ListAuditLogResponse,
+  RevertPriceUpdateResponse,
 } from "@workspace/api-zod";
+import { PriceRevertError, revertPriceUpdate } from "../lib/price-list-2026-12";
 import { getDeliveryUploadCleanupConfig } from "../lib/delivery-upload-cleanup";
 import { requireAdmin } from "../middlewares/requirePermission";
 
@@ -88,6 +90,15 @@ router.get("/audit", requireAdmin, async (req, res): Promise<void> => {
       total,
     }),
   );
+});
+
+router.post("/audit/price-update/revert", requireAdmin, async (req, res): Promise<void> => {
+  try {
+    res.json(RevertPriceUpdateResponse.parse(await revertPriceUpdate(req.appUser!)));
+  } catch (error) {
+    if (!(error instanceof PriceRevertError)) throw error;
+    res.status(409).json({ error: error.message });
+  }
 });
 
 export default router;

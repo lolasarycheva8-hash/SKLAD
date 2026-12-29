@@ -1932,6 +1932,25 @@ paths:
               schema:
                 $ref: "#/components/schemas/ClearAllDataResult"
 
+  /audit/price-update/revert:
+    post:
+      operationId: revertPriceUpdate
+      tags: [users]
+      summary: Return prices replaced by the 2026-12-01 price list (admin only)
+      responses:
+        "200":
+          description: Old prices returned
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reverted, skipped]
+                properties:
+                  reverted: {type: integer}
+                  skipped: {type: array, items: {type: string}}
+        "409":
+          description: Already returned or not applied yet
+
   /admin/legacy-driver-assignments:
     get:
       operationId: getLegacyDriverAssignments

@@ -5,6 +5,7 @@ import { backfillLegacyReviewAuthorNames } from "./lib/backfill-legacy-review-au
 import { archiveBadYearDeliveries } from "./lib/archive-bad-year-deliveries";
 import { backfillAutumnOrderDeliveries } from "./lib/backfill-autumn-order-deliveries";
 import { logger } from "./lib/logger";
+import { applyPriceUpdate } from "./lib/price-list-2026-12";
 import { startProductionDeliveryUploadCleanupScheduler } from "./lib/delivery-upload-cleanup-runtime";
 import {
   startBulkSiteImportSlowSignalRedelivery,
@@ -45,6 +46,11 @@ async function main() {
       { count: backfilledLegacyReviewAuthorCount },
       "Backfilled legacy review author names",
     );
+  }
+
+  const prices = await applyPriceUpdate();
+  if (prices) {
+    logger.info({ updated: prices.items.length, skipped: prices.skipped }, "Applied the 2026-12-01 price list");
   }
 
   app.listen(port, (err) => {

@@ -2524,6 +2524,11 @@ export type ListInventoryRequestsParams = {
   siteId?: string;
 };
 
+export type RevertPriceUpdate200 = {
+  reverted: number;
+  skipped: string[];
+};
+
 export type ListAuditLogParams = {
   /**
    * @minimum 1

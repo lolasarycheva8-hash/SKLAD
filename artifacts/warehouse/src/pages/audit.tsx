@@ -3,7 +3,9 @@ import {
   getGetDeliveryUploadCleanupHealthQueryKey,
   useGetDeliveryUploadCleanupHealth,
   useListAuditLog,
+  useRevertPriceUpdate,
 } from "@workspace/api-client-react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { AuditLogEntry } from "@workspace/api-client-react";
 import {
   Table,
@@ -57,6 +59,8 @@ const ENTITY_LABELS: Record<string, string> = {
   shipments: "Отгрузки",
   users: "Пользователи",
   admin: "Администрирование",
+  "price-update": "Обновление прайса",
+  audit: "Журнал действий",
   my: "Мои доставки",
 };
 
@@ -75,6 +79,47 @@ function formatDateTime(iso: string): string {
 
 function entityLabel(entity: string): string {
   return ENTITY_LABELS[entity] ?? entity;
+}
+
+type PriceUpdateMeta = {
+  items: { productId: string; sku: string; name: string; before: number; after: number }[];
+  skipped: string[];
+};
+
+function PriceUpdateDetails({ entry }: { entry: AuditLogEntry }) {
+  const queryClient = useQueryClient();
+  const revert = useRevertPriceUpdate({
+    mutation: { onSuccess: () => void queryClient.invalidateQueries() },
+  });
+  const meta = entry.meta as PriceUpdateMeta;
+  const isRevert = entry.path.endsWith("/revert");
+  return (
+    <div className="space-y-3 pt-2">
+      <table className="w-full text-left" data-testid="table-price-update">
+        <thead className="text-muted-foreground"><tr><th>Товар</th><th>Было</th><th>Стало</th></tr></thead>
+        <tbody>
+          {meta.items.map((item) => (
+            <tr key={item.productId} className="border-t"><td className="py-1">{item.name} <span className="text-xs text-muted-foreground">{item.sku}</span></td><td>{item.before}</td><td>{item.after}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      {meta.skipped.length > 0 && <p className="text-amber-800">Не менялись, потому что цена уже была другой: {meta.skipped.join("; ")}</p>}
+      {!isRevert && meta.items.length > 0 && !revert.data && (
+        <Button
+          variant="outline"
+          disabled={revert.isPending}
+          data-testid="button-revert-prices"
+          onClick={() => {
+            if (window.confirm("Вернуть старые цены? Цены, изменённые после обновления, останутся как есть.")) revert.mutate();
+          }}
+        >
+          Вернуть старые цены
+        </Button>
+      )}
+      {revert.data && <p role="status">Возвращено цен: {revert.data.reverted}.{revert.data.skipped.length > 0 ? ` Оставлены изменённые позже: ${revert.data.skipped.join("; ")}` : ""}</p>}
+      {revert.isError && <p className="text-destructive">{(revert.error as { data?: { error?: string } }).data?.error ?? "Не получилось вернуть цены"}</p>}
+    </div>
+  );
 }
 
 export default function Audit() {
@@ -293,7 +338,7 @@ export default function Audit() {
       </div>
 
       <Dialog open={detail != null} onOpenChange={(open) => !open && setDetail(null)}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Детали действия</DialogTitle>
           </DialogHeader>
@@ -311,12 +356,12 @@ export default function Audit() {
                 <span className="text-muted-foreground">Дата: </span>
                 {formatDateTime(detail.createdAt)}
               </div>
-              <div className="pt-2">
+              {detail.entity === "price-update" ? <PriceUpdateDetails entry={detail} /> : <div className="pt-2">
                 <div className="text-muted-foreground mb-1">Данные:</div>
                 <pre className="max-h-80 overflow-auto rounded bg-muted p-3 text-xs">
                   {JSON.stringify(detail.meta, null, 2)}
                 </pre>
-              </div>
+              </div>}
             </div>
           )}
         </DialogContent>

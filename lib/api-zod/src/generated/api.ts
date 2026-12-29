@@ -4618,6 +4618,14 @@ export const ClearAllDataResponse = zod.object({
 });
 
 /**
+ * @summary Return prices replaced by the 2026-12-01 price list (admin only)
+ */
+export const RevertPriceUpdateResponse = zod.object({
+  reverted: zod.number(),
+  skipped: zod.array(zod.string()),
+});
+
+/**
  * @summary List unresolved legacy driver assignments (admin only)
  */
 
