@@ -1125,6 +1125,8 @@ export interface InvoiceClientAssignment {
 }
 
 export interface InvoiceSiteAssignment {
+  /** @nullable */
+  storeCode?: string | null;
   id: string;
   name: string;
   address: string;

@@ -6428,6 +6428,7 @@ export const ListInvoicePayerAssignmentsResponse = zod.object({
   ),
   sites: zod.array(
     zod.object({
+      storeCode: zod.string().nullish(),
       id: zod.string().uuid(),
       name: zod.string(),
       address: zod.string(),

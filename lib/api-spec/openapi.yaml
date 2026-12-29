@@ -5038,6 +5038,7 @@ components:
           effectivePayerName,
         ]
       properties:
+        storeCode: {type: [string, "null"]}
         id: {type: string, format: uuid}
         name: {type: string}
         address: {type: string}

@@ -165,8 +165,13 @@ export function InvoicesPage() {
   const payerGoodsBlocked = payerRows.filter((row) => row.eligible && !!row.goodsBlockerReason && !row.goodsInvoice)
     .map((row) => ({ ...row, blockerReason: `товар: ${row.goodsBlockerReason}` }));
   const payerMissedAll = [...payerMissed, ...payerGoodsBlocked];
-  const payerTypes = [...new Set(payerRows.filter((row) => row.eligible && !row.goodsBlockerReason && !row.goodsInvoice).map((row) => row.deliveryType))].sort((a, b) => a.localeCompare(b, "ru"));
-  const chosenTypes = dialogTypes.filter((type) => payerTypes.includes(type));
+  const payerTypes = [...new Set(payerRows.filter((row) => row.eligible && !row.goodsInvoice).map((row) => row.deliveryType))].sort((a, b) => a.localeCompare(b, "ru"));
+  // Тип выбирается, только если хотя бы у одной его доставки есть товар (для коробочки — назначен набор).
+  const blockedTypeReason = (type: string) => {
+    const rows = payerRows.filter((row) => row.eligible && !row.goodsInvoice && row.deliveryType === type);
+    return rows.every((row) => row.goodsBlockerReason) ? rows[0]?.goodsBlockerReason ?? null : null;
+  };
+  const chosenTypes = dialogTypes.filter((type) => payerTypes.includes(type) && !blockedTypeReason(type));
   const withDelivery = deliveryChoice ?? (!chosenTypes.length
     || (!dialogPayer?.deliveryBilledSeparately && chosenTypes.some((type) => !isAdditionalType(type))));
   const pickedIds = dialogPayerId === selectedPayer ? selectedRows.map((row) => row.id) : [];
@@ -308,7 +313,7 @@ export function InvoicesPage() {
           <div className="mt-5 grid gap-3 sm:grid-cols-2">
             <label className="sm:col-span-2"><span className={label}>Плательщик</span><select className={field} value={dialogPayerId} onChange={(e) => { setDialogPayerId(e.target.value); setDialogTypes([]); setDeliveryChoice(null); }} data-testid="select-dialog-payer"><option value="">Выберите плательщика…</option>{(payers.data || []).map((payer) => <option key={payer.id} value={payer.id}>{payer.legalName}</option>)}</select></label>
             <fieldset className="sm:col-span-2"><legend className={label}>Товар: типы поставки (можно ни одного)</legend>
-              <div className="flex max-h-28 flex-wrap gap-x-4 gap-y-1 overflow-y-auto">{payerTypes.map((type) => <label key={type} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={chosenTypes.includes(type)} onChange={(e) => { setDialogTypes(e.target.checked ? [...chosenTypes, type] : chosenTypes.filter((item) => item !== type)); setDeliveryChoice(null); }} data-testid={`checkbox-dialog-type-${type}`} />{type}</label>)}{!payerTypes.length && <span className="text-sm text-muted-foreground">Свободного товара нет</span>}</div>
+              <div className="flex max-h-28 flex-wrap gap-x-4 gap-y-1 overflow-y-auto">{payerTypes.map((type) => <label key={type} className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={!!blockedTypeReason(type)} checked={chosenTypes.includes(type)} onChange={(e) => { setDialogTypes(e.target.checked ? [...chosenTypes, type] : chosenTypes.filter((item) => item !== type)); setDeliveryChoice(null); }} data-testid={`checkbox-dialog-type-${type}`} />{type}{blockedTypeReason(type) && <span className="text-xs text-muted-foreground">— {blockedTypeReason(type)}</span>}</label>)}{!payerTypes.length && <span className="text-sm text-muted-foreground">Свободного товара нет</span>}</div>
               {pickedIds.length > 0 && <p className="mt-1 text-xs text-muted-foreground">Товар берётся только из отмеченных строк: {pickedIds.length}.</p>}
             </fieldset>
             <label className="flex items-center gap-2 text-sm font-medium sm:col-span-2"><input type="checkbox" checked={withDelivery} onChange={(e) => setDeliveryChoice(e.target.checked)} data-testid="checkbox-with-delivery" /> С доставкой{dialogPayer?.deliveryBilledSeparately && <span className="text-xs font-normal text-muted-foreground">(этому плательщику доставка отдельным счётом)</span>}</label>

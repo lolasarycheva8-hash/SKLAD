@@ -47,3 +47,6 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# Ручные копии базы содержат персональные данные и не должны попадать в Git.
+production-backup*.sql

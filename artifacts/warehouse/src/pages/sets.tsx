@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import * as XLSX from "xlsx";
 import {
   getListProductSetsQueryKey, useAssignProductSet, useCreateProductSet, useImportProductSets,
-  useListClients, useListProductSets, useListProducts, useListSites, useUpdateProductSet,
+  useListInvoicePayerAssignments, useListProductSets, useListProducts, useUpdateProductSet,
 } from "@workspace/api-client-react";
 import type { ProductSet, ProductSetImportInput, ProductSetImportResult } from "@workspace/api-client-react";
 import { buildSetTemplate, parseSetWorkbook } from "@/lib/product-set-excel";
@@ -37,8 +37,8 @@ export default function ProductSetsPage() {
   const queryClient = useQueryClient();
   const catalog = useListProductSets();
   const products = useListProducts();
-  const clients = useListClients();
-  const sites = useListSites();
+  // Клиенты и объекты — из «Счетов»: прав на разделы «Клиенты» и «Объекты» у логиста может не быть.
+  const targets = useListInvoicePayerAssignments();
   const refresh = () => void queryClient.invalidateQueries({ queryKey: getListProductSetsQueryKey() });
   const create = useCreateProductSet();
   const update = useUpdateProductSet();
@@ -58,7 +58,7 @@ export default function ProductSetsPage() {
   const activeSets = sets.filter((set) => !set.archived);
   const chosenSet = activeSets.find((set) => set.id === assignment.setId);
   const needle = siteSearch.trim().toLocaleLowerCase("ru");
-  const foundSites = (sites.data ?? []).filter((site) =>
+  const foundSites = (targets.data?.sites ?? []).filter((site) =>
     (!assignment.clientId || site.clientId === assignment.clientId) &&
     (!needle || `${site.name} ${site.storeCode ?? ""} ${site.branch}`.toLocaleLowerCase("ru").includes(needle)));
   const price = (id: string) => products.data?.find((product) => product.id === id)?.price ?? 0;
@@ -93,7 +93,7 @@ export default function ProductSetsPage() {
   };
 
   const downloadTemplate = () => XLSX.writeFile(
-    buildSetTemplate(products.data ?? [], (clients.data ?? []).map((client) => client.name)),
+    buildSetTemplate(products.data ?? [], (targets.data?.clients ?? []).map((client) => client.name)),
     "Шаблон_наборов.xlsx",
   );
 
@@ -118,7 +118,7 @@ export default function ProductSetsPage() {
 
     <div className="flex flex-wrap items-center gap-2">
       <Button onClick={() => open(null)} data-testid="button-add-set">Добавить набор</Button>
-      <Button variant="outline" onClick={downloadTemplate} disabled={!products.data || !clients.data} data-testid="button-set-template">Скачать шаблон</Button>
+      <Button variant="outline" onClick={downloadTemplate} disabled={!products.data || !targets.data} data-testid="button-set-template">Скачать шаблон</Button>
       <Button variant="outline" asChild>
         <label className="cursor-pointer">Загрузить из Excel
           <input type="file" accept=".xlsx,.xls" className="hidden" data-testid="input-set-file"
@@ -153,7 +153,7 @@ export default function ProductSetsPage() {
       <div className="grid gap-3 md:grid-cols-4">
         <div><Label>Набор</Label><select className={select} value={assignment.setId} onChange={(e) => setAssignment({ ...assignment, setId: e.target.value })} data-testid="select-assign-set"><option value="">Выберите набор…</option>{activeSets.map((set) => <option key={set.id} value={set.id}>{set.name} ({set.deliveryType})</option>)}</select></div>
         <div><Label>Кому</Label><select className={select} value={assignment.target} onChange={(e) => setAssignment({ ...assignment, target: e.target.value as "client" | "sites" })} data-testid="select-assign-target"><option value="client">Клиенту</option><option value="sites">Выбранным объектам</option></select></div>
-        <div><Label>Клиент</Label><select className={select} value={assignment.clientId} onChange={(e) => { setAssignment({ ...assignment, clientId: e.target.value }); setSiteIds([]); }} data-testid="select-assign-client"><option value="">{assignment.target === "client" ? "Выберите клиента…" : "Все клиенты"}</option>{(clients.data ?? []).map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}</select></div>
+        <div><Label>Клиент</Label><select className={select} value={assignment.clientId} onChange={(e) => { setAssignment({ ...assignment, clientId: e.target.value }); setSiteIds([]); }} data-testid="select-assign-client"><option value="">{assignment.target === "client" ? "Выберите клиента…" : "Все клиенты"}</option>{(targets.data?.clients ?? []).map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}</select></div>
         <div><Label>Действует с</Label><Input type="date" min={START} value={assignment.validFrom} onChange={(e) => setAssignment({ ...assignment, validFrom: e.target.value })} data-testid="input-assign-date" /></div>
       </div>
       {assignment.target === "sites" && <div className="space-y-2">
@@ -162,7 +162,7 @@ export default function ProductSetsPage() {
           <Button size="sm" variant="outline" onClick={() => setSiteIds([...new Set([...siteIds, ...foundSites.map((site) => site.id)])])}>Выбрать все найденные ({foundSites.length})</Button>
           <Button size="sm" variant="ghost" onClick={() => setSiteIds([])}>Снять выбор ({siteIds.length})</Button>
         </div>
-        <div className="max-h-52 overflow-y-auto rounded-md border p-2">{foundSites.slice(0, 200).map((site) => <label key={site.id} className="flex items-center gap-2 py-1 text-sm"><Checkbox checked={siteIds.includes(site.id)} onCheckedChange={(value) => setSiteIds(value === true ? [...siteIds, site.id] : siteIds.filter((id) => id !== site.id))} />{site.name}<span className="text-xs text-muted-foreground">{site.client} · {site.branch}</span></label>)}{foundSites.length > 200 && <p className="text-xs text-muted-foreground">Показаны первые 200, уточните поиск.</p>}</div>
+        <div className="max-h-52 overflow-y-auto rounded-md border p-2">{foundSites.slice(0, 200).map((site) => <label key={site.id} className="flex items-center gap-2 py-1 text-sm"><Checkbox checked={siteIds.includes(site.id)} onCheckedChange={(value) => setSiteIds(value === true ? [...siteIds, site.id] : siteIds.filter((id) => id !== site.id))} />{site.name}<span className="text-xs text-muted-foreground">{site.clientName} · {site.branch}</span></label>)}{foundSites.length > 200 && <p className="text-xs text-muted-foreground">Показаны первые 200, уточните поиск.</p>}</div>
       </div>}
       <div className="flex flex-wrap gap-2">
         <Button disabled={!chosenSet || assign.isPending || (assignment.target === "client" ? !assignment.clientId : !siteIds.length)} onClick={() => chosenSet && doAssign(chosenSet.id, chosenSet.deliveryType as Draft["deliveryType"])} data-testid="button-assign-set">Назначить</Button>

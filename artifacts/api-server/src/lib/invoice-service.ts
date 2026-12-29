@@ -249,6 +249,7 @@ export async function listPayerAssignments(filters: {
     .select({
       id: sitesTable.id,
       name: sitesTable.name,
+      storeCode: sitesTable.storeCode,
       address: sitesTable.address,
       branch: sitesTable.branch,
       clientId: clientsTable.id,
@@ -287,6 +288,7 @@ export async function listPayerAssignments(filters: {
       return {
         id: site.id,
         name: site.name,
+        storeCode: site.storeCode,
         address: site.address,
         branch: site.branch,
         clientId: site.clientId,
