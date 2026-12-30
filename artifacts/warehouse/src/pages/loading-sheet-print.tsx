@@ -2,6 +2,7 @@ import { useSearch, Link } from "wouter";
 import { useListLoadingSheets, type LoadingSheetLine } from "@workspace/api-client-react";
 import { Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { givenToStop, surplusText } from "@/lib/loading-sheet-surplus";
 import { longDay, missingContentWarning } from "@/lib/loading-sheet-format";
 
 const cell = "border border-gray-400 px-2 py-1 text-left align-top";
@@ -15,7 +16,10 @@ function Totals({ title, lines, total }: { title: string; lines: LoadingSheetLin
         <tbody>
           {lines.map((line) => (
             <tr key={line.key}>
-              <td className={cell}>{line.name}{line.detail && <div className="text-xs">{line.detail}</div>}</td>
+              <td className={cell}>{line.name}{line.detail && <div className="text-xs">{line.detail}</div>}
+                {surplusText(line) && <div className="text-xs">{surplusText(line)}</div>}
+                {line.unassigned > 0 && <div className="text-xs font-bold">{line.unassigned} {line.unit} без магазина</div>}
+              </td>
               <td className={`${cell} font-bold`}>{line.quantity}</td>
               <td className={cell}>{line.actual ?? (line.checked ? line.quantity : "")}</td>
             </tr>
@@ -77,7 +81,7 @@ export default function LoadingSheetPrint() {
                     <td className={cell}>{line.name}{line.note && <div className="text-xs">{line.note}</div>}</td>
                     <td className={cell}>{line.actual} из {line.quantity}</td>
                     <td className={cell}>
-                      {line.shortage.map((store) => `${store.siteName} — ${store.quantity} ${line.unit}`).join("; ") || "не указано"}
+                      {line.shortage.map((store) => `${store.siteName} — ${store.quantity} ${line.unit}`).join("; ") || (line.missed > 0 ? "не указано" : "магазинам хватило")}
                     </td>
                   </tr>
                 ))}
@@ -103,7 +107,10 @@ export default function LoadingSheetPrint() {
                   {stop.problem && <div className="font-bold">{stop.problem}</div>}
                 </td>
                 <td className={cell}>
-                  {stop.extras.map((extra) => `${extra.name} — ${extra.quantity} ${extra.unit}`).join("; ") || "—"}
+                  {[
+                    ...stop.extras.map((extra) => `${extra.name} — ${extra.quantity} ${extra.unit}`),
+                    givenToStop(sheet.lines, stop.deliveryId) && `Сверх графика: ${givenToStop(sheet.lines, stop.deliveryId)}`,
+                  ].filter(Boolean).join("; ") || "—"}
                 </td>
                 <td className={cell} />
               </tr>

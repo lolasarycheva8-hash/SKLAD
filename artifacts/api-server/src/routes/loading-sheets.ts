@@ -3,12 +3,12 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import {
   AddLoadingSheetPhotoBody, CommentLoadingSheetBody, GetLoadingSheetResponse, ListLoadingSheetsQueryParams,
   ListLoadingSheetsResponse, MarkLoadingSheetLineBody, RequestLoadingSheetUploadResponse,
-  SendLoadingSheetBody, SetLoadingSheetShortageStoresBody, UpdateIssuedLoadingSheetLineBody, UpdateLoadingSheetPlanBody,
+  RecallLoadingSheetBody, SendLoadingSheetBody, SetLoadingSheetShortageStoresBody, SetLoadingSheetSurplusStoresBody, UpdateIssuedLoadingSheetLineBody, UpdateLoadingSheetPlanBody,
 } from "@workspace/api-zod";
 import {
   addLoadingPhoto, assertPhotoAllowed, commentLoadingSheet, deleteLoadingPhoto, findLoadingPhoto,
   getLoadingSheet, issueLoadingSheet, listLoadingSheets, LoadingSheetError, markLoadingLine,
-  sendLoadingSheet, setShortageStores, updateIssuedLine, updateLoadingPlan, type LoadingActor,
+  recallLoadingSheet, sendLoadingSheet, setShortageStores, setSurplusStores, updateIssuedLine, updateLoadingPlan, type LoadingActor,
 } from "../lib/loading-sheets";
 import { ObjectNotFoundError, ObjectStorageService } from "../lib/objectStorage";
 import { isDriverUser, isLogisticianRole } from "../lib/user-roles";
@@ -136,6 +136,12 @@ router.post("/loading-sheets/:id/issue", route(null, async (_body, actor, req, r
 }));
 router.put("/loading-sheets/:id/shortage", route(SetLoadingSheetShortageStoresBody, async (body, actor, req, res) => {
   send(res, await setShortageStores(sheetId(req), body, actor));
+}, true));
+router.put("/loading-sheets/:id/surplus", route(SetLoadingSheetSurplusStoresBody, async (body, actor, req, res) => {
+  send(res, await setSurplusStores(sheetId(req), body, actor));
+}, true));
+router.post("/loading-sheets/:id/recall", route(RecallLoadingSheetBody, async (body, actor, req, res) => {
+  send(res, await recallLoadingSheet(sheetId(req), body.reason, actor));
 }, true));
 router.patch("/loading-sheets/:id/issued-line", route(UpdateIssuedLoadingSheetLineBody, async (body, actor, req, res) => {
   send(res, await updateIssuedLine(sheetId(req), body, actor));

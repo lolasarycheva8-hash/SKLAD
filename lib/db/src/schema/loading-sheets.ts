@@ -19,7 +19,11 @@ export const loadingSheetsTable = pgTable("loading_sheets", {
   issued: jsonb("issued").$type<unknown>(),
   // Кому из магазинов не довезли (выбирает логист).
   allocations: jsonb("allocations")
-    .$type<Record<string, { shortage: number; stores: { deliveryId: string; quantity: number }[] }>>()
+    .$type<Record<string, {
+      shortage: number; stores: { deliveryId: string; quantity: number }[];
+      // Излишек сверх графика: кому из магазинов и сколько в запас.
+      surplus?: { amount: number; stores: { deliveryId: string; quantity: number }[]; spare: number };
+    }>>()
     .notNull().default({}),
   // Состав, уже записанный в историю: с ним сравниваются следующие изменения.
   seen: jsonb("seen").$type<unknown>(),

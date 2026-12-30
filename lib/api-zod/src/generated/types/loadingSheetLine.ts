@@ -28,4 +28,8 @@ export interface LoadingSheetLine {
   contents: LoadingSheetExtra[];
   stores: LoadingSheetLineStore[];
   shortage: LoadingSheetLineStore[];
+  given: LoadingSheetLineStore[];
+  spare: number;
+  unassigned: number;
+  missed: number;
 }

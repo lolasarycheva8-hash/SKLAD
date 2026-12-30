@@ -136,8 +136,10 @@ import type {
   LoadingSheetMarkInput,
   LoadingSheetPhotoInput,
   LoadingSheetPlanInput,
+  LoadingSheetRecallInput,
   LoadingSheetSendInput,
   LoadingSheetShortageInput,
+  LoadingSheetSurplusInput,
   LoadingSheetUpload,
   MySiteSummary,
   NamedLookup,
@@ -15133,6 +15135,181 @@ export const useSetLoadingSheetShortageStores = <
   TContext
 > => {
   return useMutation(getSetLoadingSheetShortageStoresMutationOptions(options));
+};
+
+export const getSetLoadingSheetSurplusStoresUrl = (id: string) => {
+  return `/api/loading-sheets/${id}/surplus`;
+};
+
+/**
+ * @summary setLoadingSheetSurplusStores
+ */
+export const setLoadingSheetSurplusStores = async (
+  id: string,
+  loadingSheetSurplusInput: LoadingSheetSurplusInput,
+  options?: RequestInit,
+): Promise<LoadingSheet> => {
+  return customFetch<LoadingSheet>(getSetLoadingSheetSurplusStoresUrl(id), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(loadingSheetSurplusInput),
+  });
+};
+
+export const getSetLoadingSheetSurplusStoresMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof setLoadingSheetSurplusStores>>,
+    TError,
+    { id: string; data: BodyType<LoadingSheetSurplusInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof setLoadingSheetSurplusStores>>,
+  TError,
+  { id: string; data: BodyType<LoadingSheetSurplusInput> },
+  TContext
+> => {
+  const mutationKey = ["setLoadingSheetSurplusStores"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof setLoadingSheetSurplusStores>>,
+    { id: string; data: BodyType<LoadingSheetSurplusInput> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return setLoadingSheetSurplusStores(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type SetLoadingSheetSurplusStoresMutationResult = NonNullable<
+  Awaited<ReturnType<typeof setLoadingSheetSurplusStores>>
+>;
+export type SetLoadingSheetSurplusStoresMutationBody =
+  BodyType<LoadingSheetSurplusInput>;
+export type SetLoadingSheetSurplusStoresMutationError = ErrorType<unknown>;
+
+/**
+ * @summary setLoadingSheetSurplusStores
+ */
+export const useSetLoadingSheetSurplusStores = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof setLoadingSheetSurplusStores>>,
+    TError,
+    { id: string; data: BodyType<LoadingSheetSurplusInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof setLoadingSheetSurplusStores>>,
+  TError,
+  { id: string; data: BodyType<LoadingSheetSurplusInput> },
+  TContext
+> => {
+  return useMutation(getSetLoadingSheetSurplusStoresMutationOptions(options));
+};
+
+export const getRecallLoadingSheetUrl = (id: string) => {
+  return `/api/loading-sheets/${id}/recall`;
+};
+
+/**
+ * @summary recallLoadingSheet
+ */
+export const recallLoadingSheet = async (
+  id: string,
+  loadingSheetRecallInput: LoadingSheetRecallInput,
+  options?: RequestInit,
+): Promise<LoadingSheet> => {
+  return customFetch<LoadingSheet>(getRecallLoadingSheetUrl(id), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(loadingSheetRecallInput),
+  });
+};
+
+export const getRecallLoadingSheetMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof recallLoadingSheet>>,
+    TError,
+    { id: string; data: BodyType<LoadingSheetRecallInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof recallLoadingSheet>>,
+  TError,
+  { id: string; data: BodyType<LoadingSheetRecallInput> },
+  TContext
+> => {
+  const mutationKey = ["recallLoadingSheet"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof recallLoadingSheet>>,
+    { id: string; data: BodyType<LoadingSheetRecallInput> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return recallLoadingSheet(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RecallLoadingSheetMutationResult = NonNullable<
+  Awaited<ReturnType<typeof recallLoadingSheet>>
+>;
+export type RecallLoadingSheetMutationBody = BodyType<LoadingSheetRecallInput>;
+export type RecallLoadingSheetMutationError = ErrorType<unknown>;
+
+/**
+ * @summary recallLoadingSheet
+ */
+export const useRecallLoadingSheet = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof recallLoadingSheet>>,
+    TError,
+    { id: string; data: BodyType<LoadingSheetRecallInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof recallLoadingSheet>>,
+  TError,
+  { id: string; data: BodyType<LoadingSheetRecallInput> },
+  TContext
+> => {
+  return useMutation(getRecallLoadingSheetMutationOptions(options));
 };
 
 export const getUpdateIssuedLoadingSheetLineUrl = (id: string) => {

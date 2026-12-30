@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   getListLoadingSheetsQueryKey, useAddLoadingSheetPhoto, useCommentLoadingSheet, useDeleteLoadingSheetPhoto,
   useIssueLoadingSheet, useListLoadingSheets, useMarkLoadingSheetLine, useRequestLoadingSheetUpload,
-  useSendLoadingSheet, useSetLoadingSheetShortageStores, useUpdateIssuedLoadingSheetLine, useUpdateLoadingSheetPlan,
+  useRecallLoadingSheet, useSendLoadingSheet, useSetLoadingSheetShortageStores, useSetLoadingSheetSurplusStores, useUpdateIssuedLoadingSheetLine, useUpdateLoadingSheetPlan,
   type LoadingSheet, type LoadingSheetLine,
 } from "@workspace/api-client-react";
 import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Camera, Check, ChevronDown, Printer, X } from "lucide-react";
@@ -16,11 +16,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useToast } from "@/hooks/use-toast";
 import { usePermissions } from "@/hooks/use-permissions";
 import { cn } from "@/lib/utils";
+import { givenToStop, surplusText, unassignedLabel } from "@/lib/loading-sheet-surplus";
 import { formatDay, missingContentWarning, moscowTime, moscowToday } from "@/lib/loading-sheet-format";
 
 
 const isShort = (line: LoadingSheetLine) => line.actual !== null && line.actual < line.quantity;
-const needsStore = (line: LoadingSheetLine) => isShort(line) && line.shortage.length === 0;
+const needsStore = (line: LoadingSheetLine) => line.missed > 0 && line.shortage.length === 0;
+const isRecalled = (sheet: LoadingSheet) => sheet.status === "draft" && !!sheet.sentAt;
 const NO_STORE = "Не указано, кому не хватило";
 const required = (sheet: LoadingSheet) => sheet.lines.filter((line) => line.quantity > 0);
 const activeStops = (sheet: LoadingSheet) => sheet.stops.filter((stop) => !stop.removed);
@@ -32,6 +34,7 @@ export function sheetStatus(sheet: LoadingSheet): { label: string; className: st
   const short = Math.round(sheet.lines.filter(isShort)
     .reduce((sum, line) => sum + line.quantity - line.actual!, 0) * 100) / 100;
   const shortText = short ? `, не хватает ${short}` : "";
+  if (isRecalled(sheet)) return { label: "Отозван со склада, черновик", className: "bg-orange-100 text-orange-800" };
   if (sheet.status === "draft") return { label: "Черновик", className: "bg-muted text-muted-foreground" };
   if (sheet.status === "issued") {
     return { label: `Выдан водителю${shortText}`, className: short ? "bg-red-100 text-red-800" : "bg-green-100 text-green-800" };
@@ -141,6 +144,9 @@ export default function LoadingSheetsPage() {
               {logistician && sheet.lines.some(needsStore) && (
                 <Badge className="mt-2 ml-2 border-0 bg-red-600 text-white">{NO_STORE}</Badge>
               )}
+              {logistician && unassignedLabel(sheet.lines) && (
+                <Badge className="mt-2 ml-2 border-0 bg-orange-500 text-white">{unassignedLabel(sheet.lines)}</Badge>
+              )}
             </button>
             {logistician && sheet.status === "draft" && (
               <Button className="w-full" disabled={send.isPending}
@@ -164,6 +170,10 @@ function SheetView({ sheet, logistician, options, back, sending, onSend }: {
 }) {
   const plan = useUpdateLoadingSheetPlan(options);
   const setStores = useSetLoadingSheetShortageStores(options);
+  const setSurplus = useSetLoadingSheetSurplusStores(options);
+  const recall = useRecallLoadingSheet(options);
+  const [sharing, setSharing] = useState<LoadingSheetLine | null>(null);
+  const [recalling, setRecalling] = useState(false);
   const [choosing, setChoosing] = useState<LoadingSheetLine | null>(null);
   const [openBox, setOpenBox] = useState<string | null>(null);
   const mark = useMarkLoadingSheetLine(options);
@@ -241,6 +251,9 @@ function SheetView({ sheet, logistician, options, back, sending, onSend }: {
         {logistician && sheet.lines.some(needsStore) && (
           <Badge className="mt-2 ml-2 border-0 bg-red-600 text-white">{NO_STORE}</Badge>
         )}
+        {logistician && unassignedLabel(sheet.lines) && (
+          <Badge className="mt-2 ml-2 border-0 bg-orange-500 text-white">{unassignedLabel(sheet.lines)}</Badge>
+        )}
         {issued && (
           <div className="mt-1 text-sm">Выдал {sheet.issuedByName}, {sheet.issuedAt && moscowTime(sheet.issuedAt)}</div>
         )}
@@ -278,7 +291,7 @@ function SheetView({ sheet, logistician, options, back, sending, onSend }: {
                   </div>
                 ))}
                 {logistician && needsStore(line) && <div className="text-sm font-semibold">{NO_STORE}</div>}
-                {logistician && line.stores.length > 1 && (
+                {logistician && line.missed > 0 && line.stores.length > 1 && (
                   <Button variant="outline" size="sm" className="mt-1" onClick={() => setChoosing(line)}>
                     {line.shortage.length ? "Изменить магазины" : "Указать магазин"}
                   </Button>
@@ -358,6 +371,17 @@ function SheetView({ sheet, logistician, options, back, sending, onSend }: {
                     {logistician && line.quantity !== line.computed && (
                       <div className="text-xs text-muted-foreground">поправлено, по графику {line.computed}</div>
                     )}
+                    {surplusText(line) && <div className="text-xs font-medium">{surplusText(line)}</div>}
+                    {logistician && line.unassigned > 0 && (
+                      <div className="text-sm font-semibold text-orange-700" data-testid="text-unassigned">
+                        {line.unassigned} {line.unit} без магазина
+                      </div>
+                    )}
+                    {logistician && status !== "draft" && line.quantity > line.computed && (
+                      <Button variant="outline" size="sm" className="my-1 mr-3" onClick={() => setSharing(line)}>
+                        {line.unassigned > 0 ? "Указать, кому или в запас" : "Изменить излишек"}
+                      </Button>
+                    )}
                     {(canMark || (issued && logistician)) && line.quantity > 0 && (
                       <button className="text-xs underline text-muted-foreground" onClick={() => setEditing(line)}>
                         {issued ? "Исправить" : "Не хватает"}
@@ -406,6 +430,9 @@ function SheetView({ sheet, logistician, options, back, sending, onSend }: {
                       {stop.extras.map((extra) => `${extra.name} — ${extra.quantity} ${extra.unit}`).join("; ")}
                     </div>
                   )}
+                  {!stop.removed && givenToStop(sheet.lines, stop.deliveryId) && (
+                    <div className="font-medium">Сверх графика: {givenToStop(sheet.lines, stop.deliveryId)}</div>
+                  )}
                   {stop.change !== "none" && <div className="text-xs text-amber-800">{CHANGE_LABEL[stop.change]}</div>}
                 </div>
                 {logistician && !issued && !stop.removed && (
@@ -432,7 +459,7 @@ function SheetView({ sheet, logistician, options, back, sending, onSend }: {
         </div>
       </section>
 
-      {status !== "draft" && id && (
+      {(status !== "draft" || (logistician && sheet.photos.length > 0)) && id && (
         <>
           <section>
             <h2 className="font-semibold mb-2">Фото загрузки</h2>
@@ -443,7 +470,8 @@ function SheetView({ sheet, logistician, options, back, sending, onSend }: {
                     <img src={`/api/loading-sheets/${id}/photos/${photo.id}`} alt={`Фото ${index + 1}`}
                       className="h-24 w-24 rounded-md border object-cover" />
                   </a>
-                  {!issued && (
+                  {photo.previous && <div className="text-xs text-muted-foreground">до отзыва</div>}
+                  {!issued && !photo.previous && (
                     <button aria-label="Удалить фото" className="absolute right-1 top-1 rounded bg-black/60 p-1 text-white"
                       onClick={() => deletePhoto.mutate({ id, photoId: photo.id })}>
                       <X className="h-3 w-3" />
@@ -451,7 +479,7 @@ function SheetView({ sheet, logistician, options, back, sending, onSend }: {
                   )}
                 </div>
               ))}
-              {(sent || logistician) && (
+              {(sent || issued && logistician) && (
                 <label className="h-24 w-24 cursor-pointer rounded-md border-2 border-dashed flex flex-col items-center justify-center text-xs text-center">
                   <Camera className="h-5 w-5 mb-1" />
                   {uploading ? "Загрузка..." : "Добавить фото"}
@@ -480,16 +508,22 @@ function SheetView({ sheet, logistician, options, back, sending, onSend }: {
       {sent && id && (
         <div className="space-y-2">
           <Button className="w-full h-12 text-base" data-testid="button-issue-sheet"
-            disabled={issue.isPending || sheet.photos.length === 0 || done < lines.length}
+            disabled={issue.isPending || !sheet.photos.some((photo) => !photo.previous) || done < lines.length}
             onClick={() => issue.mutate({ id })}>
             Выдано водителю
           </Button>
           <p className="text-sm text-muted-foreground">
-            {sheet.photos.length === 0 ? "Приложите хотя бы одно фото загрузки. " : ""}
+            {!sheet.photos.some((photo) => !photo.previous) ? "Приложите хотя бы одно фото загрузки. " : ""}
             {done < lines.length ? `Отметьте все строки, осталось ${lines.length - done}. ` : ""}
             Время и имя запишутся сами. После выдачи изменить лист может только логист.
           </p>
         </div>
+      )}
+
+      {logistician && sent && id && (
+        <Button variant="outline" className="w-full" data-testid="button-recall-sheet" onClick={() => setRecalling(true)}>
+          Отозвать лист
+        </Button>
       )}
 
       {sheet.history.length > 0 && (
@@ -503,6 +537,20 @@ function SheetView({ sheet, logistician, options, back, sending, onSend }: {
         </details>
       )}
 
+      {recalling && id && (
+        <RecallDialog close={() => setRecalling(false)}
+          save={(reason) => {
+            recall.mutate({ id, data: { reason } });
+            setRecalling(false);
+          }} />
+      )}
+      {sharing && id && (
+        <SurplusDialog line={sharing} stops={stops} close={() => setSharing(null)}
+          save={(stores, spare) => {
+            setSurplus.mutate({ id, data: { key: sharing.key, stores, spare } });
+            setSharing(null);
+          }} />
+      )}
       {choosing && id && (
         <StoreDialog line={choosing} close={() => setChoosing(null)}
           save={(stores) => {
@@ -525,7 +573,7 @@ function SheetView({ sheet, logistician, options, back, sending, onSend }: {
 function StoreDialog({ line, close, save }: {
   line: LoadingSheetLine; close: () => void; save: (stores: { deliveryId: string; quantity: number }[]) => void;
 }) {
-  const shortage = Math.round((line.quantity - line.actual!) * 100) / 100;
+  const shortage = line.missed;
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(line.shortage.map((store) => [store.deliveryId, String(store.quantity)])));
   const chosen = line.stores
@@ -536,9 +584,8 @@ function StoreDialog({ line, close, save }: {
     }))
     .filter((store) => store.quantity !== 0);
   const total = Math.round(chosen.reduce((sum, store) => sum + store.quantity, 0) * 100) / 100;
-  const covered = line.stores.reduce((sum, store) => sum + store.quantity, 0) >= shortage;
   const valid = total === shortage &&
-    chosen.every((store) => store.quantity > 0 && (!covered || store.quantity <= store.expected));
+    chosen.every((store) => store.quantity > 0 && store.quantity <= store.expected);
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto">
@@ -557,6 +604,76 @@ function StoreDialog({ line, close, save }: {
         <DialogFooter>
           <Button disabled={!valid} data-testid="button-save-stores"
             onClick={() => save(chosen.map(({ deliveryId, quantity }) => ({ deliveryId, quantity })))}>
+            Сохранить
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RecallDialog({ close, save }: { close: () => void; save: (reason: string) => void }) {
+  const [reason, setReason] = useState("");
+  return (
+    <Dialog open onOpenChange={(open) => !open && close()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Отозвать лист?</DialogTitle>
+          <DialogDescription>
+            Лист вернётся в черновик и пропадёт у склада. Отметки и фото останутся в истории.
+          </DialogDescription>
+        </DialogHeader>
+        <label className="text-sm space-y-1">
+          <span>Причина</span>
+          <Textarea value={reason} maxLength={500} data-testid="input-recall-reason"
+            onChange={(event) => setReason(event.target.value)} />
+        </label>
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={close}>Отмена</Button>
+          <Button disabled={!reason.trim()} data-testid="button-confirm-recall" onClick={() => save(reason.trim())}>
+            Отозвать
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function SurplusDialog({ line, stops, close, save }: {
+  line: LoadingSheetLine; stops: LoadingSheet["stops"]; close: () => void;
+  save: (stores: { deliveryId: string; quantity: number }[], spare: number) => void;
+}) {
+  const surplus = Math.round((line.quantity - line.computed) * 100) / 100;
+  const [values, setValues] = useState<Record<string, string>>(() => ({
+    ...Object.fromEntries(line.given.map((store) => [store.deliveryId, String(store.quantity)])),
+    spare: line.spare ? String(line.spare) : "",
+  }));
+  const number = (key: string) => Number((values[key] ?? "").replace(",", "."));
+  const chosen = stops.map((stop) => ({ deliveryId: stop.deliveryId, quantity: number(stop.deliveryId) }))
+    .filter((store) => store.quantity !== 0);
+  const spare = number("spare");
+  const total = Math.round((chosen.reduce((sum, store) => sum + store.quantity, 0) + spare) * 100) / 100;
+  const valid = total === surplus && spare >= 0 && chosen.every((store) => store.quantity > 0);
+  const field = (key: string, label: string) => (
+    <label key={key} className="flex items-center justify-between gap-3 text-sm">
+      <span>{label}</span>
+      <Input className="w-24" inputMode="decimal" placeholder="0" aria-label={label}
+        value={values[key] ?? ""} onChange={(event) => setValues({ ...values, [key]: event.target.value })} />
+    </label>
+  );
+  return (
+    <Dialog open onOpenChange={(open) => !open && close()}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Кому сверх графика: {line.name}</DialogTitle>
+          <DialogDescription>
+            Лишних {surplus} {line.unit}. Распределено {Number.isFinite(total) ? total : "—"}.
+          </DialogDescription>
+        </DialogHeader>
+        {field("spare", "Это запас")}
+        {stops.map((stop) => field(stop.deliveryId, stop.siteName))}
+        <DialogFooter>
+          <Button disabled={!valid} data-testid="button-save-surplus" onClick={() => save(chosen, spare)}>
             Сохранить
           </Button>
         </DialogFooter>

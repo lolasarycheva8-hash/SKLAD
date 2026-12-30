@@ -53,6 +53,10 @@ export interface LoadingSheetLine {
   contents: LoadingSheetExtra[];
   stores: LoadingSheetLineStore[];
   shortage: LoadingSheetLineStore[];
+  given: LoadingSheetLineStore[];
+  spare: number;
+  unassigned: number;
+  missed: number;
 }
 
 export type LoadingSheetShortageInputStoresItem = {
@@ -65,6 +69,27 @@ export interface LoadingSheetShortageInput {
   key: string;
   /** @minItems 1 */
   stores: LoadingSheetShortageInputStoresItem[];
+}
+
+export type LoadingSheetSurplusInputStoresItem = {
+  deliveryId: string;
+  /** @exclusiveMinimum 0 */
+  quantity: number;
+};
+
+export interface LoadingSheetSurplusInput {
+  key: string;
+  /** @minimum 0 */
+  spare: number;
+  stores: LoadingSheetSurplusInputStoresItem[];
+}
+
+export interface LoadingSheetRecallInput {
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  reason: string;
 }
 
 export type LoadingSheetStopChange =
@@ -91,6 +116,7 @@ export interface LoadingSheetStop {
 }
 
 export interface LoadingSheetPhoto {
+  previous: boolean;
   id: string;
   uploadedByName: string;
   createdAt: string;

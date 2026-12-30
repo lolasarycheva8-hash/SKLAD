@@ -7,6 +7,7 @@
  */
 
 export interface LoadingSheetPhoto {
+  previous: boolean;
   id: string;
   uploadedByName: string;
   createdAt: string;

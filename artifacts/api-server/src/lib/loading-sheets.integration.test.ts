@@ -7,8 +7,8 @@ import {
   pool, productSetsTable, productSetAssignmentsTable, productsTable, sitesTable,
 } from "@workspace/db";
 import {
-  addLoadingPhoto, issueLoadingSheet, listLoadingSheets, markLoadingLine, sendLoadingSheet,
-  setShortageStores, syncSentSheets, updateIssuedLine, updateLoadingPlan,
+  addLoadingPhoto, issueLoadingSheet, listLoadingSheets, markLoadingLine, recallLoadingSheet, sendLoadingSheet,
+  setShortageStores, setSurplusStores, syncSentSheets, updateIssuedLine, updateLoadingPlan,
 } from "./loading-sheets";
 import { assignProductSet, saveProductSet } from "./product-sets";
 import { restrictStorekeeper } from "../middlewares/restrictStorekeeper";
@@ -147,12 +147,39 @@ test("лист загрузки: состав, отправка, нехватк�
     assert.ok((await sheetOf())!.history.some((event) =>
       event.userName === "Диспетчер" && event.action.startsWith(`Изменена доставка · ${sites[2]!.name}`)));
 
+    // Излишек: логист поставил моп 5 при 4 по графику.
+    const mopLine = async () => (await sheetOf())!.lines.find((l) => l.name === mop!.name)!;
+    assert.equal((await mopLine()).unassigned, 1);
+    await mark(`item:${mop!.id}`, 5, 4);
+    assert.deepEqual([(await mopLine()).missed, (await mopLine()).shortage.length], [0, 0], "никому не должны");
+    const give = (stores: { deliveryId: string; quantity: number }[], spare: number) =>
+      setSurplusStores(id, { key: `item:${mop!.id}`, stores, spare }, logist);
+    await assert.rejects(give([], 2), /должны давать излишек/);
+    await give([], 1);
+    assert.deepEqual([(await mopLine()).unassigned, (await mopLine()).spare], [0, 1]);
+    sheet = await give([{ deliveryId: deliveries[0]!.id, quantity: 1 }], 0);
+    assert.equal((await mopLine()).given[0]!.siteName, sites[0]!.name);
+    assert.equal((await mopLine()).missed, 1);
+    assert.ok(sheet.history.some((e) => e.action.endsWith(`запас — 1 → ${sites[0]!.name} — 1`)));
+
+    // Отзыв: черновик, склад не видит, отметки и фото остаются в истории.
+    await addLoadingPhoto(id, `/objects/uploads/${randomUUID()}`, keeper);
+    await assert.rejects(recallLoadingSheet(id, "  ", logist), /причину/);
+    sheet = await recallLoadingSheet(id, "перепутали водителя", logist);
+    assert.equal(sheet.status, "draft");
+    assert.ok(sheet.lines.every((l) => !l.checked));
+    assert.ok(sheet.history.some((e) => e.action.startsWith("Отметки до отзыва")));
+    assert.ok(sheet.photos[0]!.previous);
+    assert.equal(await sheetOf(keeper), undefined);
+    sheet = await sendLoadingSheet(DATE, key, logist);
+    for (const line of sheet.lines.filter((l) => l.quantity > 0)) await mark(line.key, line.quantity);
     await assert.rejects(issueLoadingSheet(id, keeper), /фото/);
     await addLoadingPhoto(id, `/objects/uploads/${randomUUID()}`, keeper);
     sheet = await issueLoadingSheet(id, keeper);
     assert.equal(sheet.status, "issued");
     assert.equal(sheet.issuedByName, keeper.name);
     await assert.rejects(mark(box, 2), /только логист/);
+    await assert.rejects(recallLoadingSheet(id, "поздно", logist), /отозвать нельзя/);
     await db.update(orderItemsTable).set({ quantity: "9" }).where(eq(orderItemsTable.orderId, orders[0]!.id));
     assert.equal((await sheetOf())!.lines.find((l) => l.name === shovel!.name)!.quantity, 3, "выданный лист не меняется");
     sheet = await updateIssuedLine(id, { key: `item:${shovel!.id}`, actual: 3, note: "довезли" }, logist);

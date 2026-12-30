@@ -31,6 +31,8 @@ type Line = {
   quantity: number; computed: number; contents: Content[];
   // Магазины листа, которые ждут этот товар, и сколько ждёт каждый.
   stores: StoreQuantity[];
+  // Распределение излишка сверх графика: кому из магазинов и сколько в запас.
+  given: StoreQuantity[]; spare: number;
 };
 type StoreQuantity = { deliveryId: string; siteName: string; quantity: number };
 type StopView = Omit<PlanStop, "boxes" | "extras"> & {
@@ -214,7 +216,7 @@ function currentContent(stops: PlanStop[], sheet: SheetRow | undefined) {
     stop: PlanStop, contents: Content[] = [],
   ) => {
     const line = lines.get(key) ??
-      { key, kind, name, unit, detail, contents, quantity: 0, computed: 0, stores: [] as StoreQuantity[] };
+      { key, kind, name, unit, detail, contents, quantity: 0, computed: 0, stores: [] as StoreQuantity[], given: [] as StoreQuantity[], spare: 0 };
     line.computed = round(line.computed + quantity);
     const store = line.stores.find((item) => item.deliveryId === stop.deliveryId);
     if (store) store.quantity = round(store.quantity + quantity);
@@ -225,12 +227,57 @@ function currentContent(stops: PlanStop[], sheet: SheetRow | undefined) {
     for (const box of stop.boxes) add(box.key, "box", box.name, "шт", box.detail, 1, stop, box.contents);
     for (const extra of stop.extras) add(`item:${extra.productId}`, "item", extra.name, extra.unit, "", extra.quantity, stop);
   }
-  const result = [...lines.values()].map((line) => ({
-    ...line, quantity: sheet?.quantities[line.key] ?? line.computed,
-  }));
+  const result = [...lines.values()].map((line) => applySurplus(
+    { ...line, quantity: sheet?.quantities[line.key] ?? line.computed },
+    sheet?.allocations[line.key]?.surplus, active,
+  ));
   result.sort((a, b) =>
     a.kind.localeCompare(b.kind) || b.quantity - a.quantity || byText(a.name, b.name));
   return { lines: result, stops: active.map(stopView) };
+}
+
+type Surplus = NonNullable<Allocation["surplus"]>;
+
+const sum = (items: { quantity: number }[]) => round(items.reduce((total, item) => total + item.quantity, 0));
+const surplusOf = (line: { quantity: number; computed: number }) =>
+  Math.max(0, round(line.quantity - line.computed));
+
+/** Добавляет магазинам их долю излишка. Решение действует, пока излишек и магазины те же. */
+function applySurplus(line: Line, saved: Surplus | undefined, stops: { deliveryId: string; siteName: string }[]): Line {
+  const base = line.stores.flatMap((store) => {
+    const extra = line.given?.find((item) => item.deliveryId === store.deliveryId)?.quantity ?? 0;
+    const quantity = round(store.quantity - extra);
+    return quantity > 0 ? [{ ...store, quantity }] : [];
+  });
+  const names = new Map(stops.map((stop) => [stop.deliveryId, stop.siteName]));
+  const valid = saved && saved.amount === surplusOf(line) && saved.stores.every((item) => names.has(item.deliveryId));
+  const given = valid
+    ? saved.stores.map((item) => ({ ...item, siteName: names.get(item.deliveryId)! }))
+    : [];
+  const stores = base.map((store) => ({ ...store }));
+  for (const item of given) {
+    const store = stores.find((candidate) => candidate.deliveryId === item.deliveryId);
+    if (store) store.quantity = round(store.quantity + item.quantity);
+    else stores.push({ ...item });
+  }
+  return { ...line, stores, given, spare: valid ? saved.spare : 0 };
+}
+
+/** Сколько недополучили магазины: запас и излишек без магазина в это не входят. */
+function missedByStores(line: { quantity: number; actual: number | null; stores: StoreQuantity[] }) {
+  const need = Math.min(line.quantity, sum(line.stores));
+  return Math.max(0, round(need - (line.actual ?? line.quantity)));
+}
+
+function outcome(
+  line: { key: string; quantity: number; computed: number; actual: number | null; stores: StoreQuantity[]; spare: number },
+  allocations: Record<string, Allocation>,
+) {
+  return {
+    shortage: shortageStores(line, allocations),
+    missed: missedByStores(line),
+    unassigned: surplusOf(line) ? Math.max(0, round(line.quantity - sum(line.stores) - line.spare)) : 0,
+  };
 }
 
 function lineView(
@@ -240,7 +287,7 @@ function lineView(
   // Отметка действует, только пока количество не изменилось.
   const valid = mark && mark.quantity === line.quantity ? mark : undefined;
   return {
-    ...line, contents: line.contents ?? [], stores: line.stores ?? [], checked: valid?.checked ?? false, actual: valid?.actual ?? null, note: valid?.note ?? "",
+    ...line, contents: line.contents ?? [], stores: line.stores ?? [], given: line.given ?? [], spare: line.spare ?? 0, checked: valid?.checked ?? false, actual: valid?.actual ?? null, note: valid?.note ?? "",
     change, previous,
   };
 }
@@ -249,7 +296,7 @@ function sheetContent(stops: PlanStop[], sheet: SheetRow | undefined, actor: Loa
   if (sheet?.status === "issued") {
     const issued = sheet.issued as IssuedSnapshot;
     return {
-      lines: issued.lines.map((line) => ({ ...line, contents: line.contents ?? [], stores: line.stores ?? [], checked: true, change: "none" as const, previous: null })),
+      lines: issued.lines.map((line) => ({ ...line, contents: line.contents ?? [], stores: line.stores ?? [], given: line.given ?? [], spare: line.spare ?? 0, checked: true, change: "none" as const, previous: null })),
       stops: issued.stops.map((stop) => ({ ...stop, removed: false, change: "none" as const })),
     };
   }
@@ -266,7 +313,7 @@ function sheetContent(stops: PlanStop[], sheet: SheetRow | undefined, actor: Loa
   const present = new Set(current.lines.map((line) => line.key));
   for (const old of baseline?.lines ?? []) {
     if (!present.has(old.key)) {
-      lines.push(lineView({ ...old, quantity: 0, computed: 0 }, undefined, "removed", old.quantity));
+      lines.push(lineView({ ...old, quantity: 0, computed: 0, given: [], spare: 0 }, undefined, "removed", old.quantity));
     }
   }
   const beforeStops = new Map(baseline?.stops.map((stop) => [stop.deliveryId, stop]));
@@ -296,14 +343,14 @@ function sheetContent(stops: PlanStop[], sheet: SheetRow | undefined, actor: Loa
   return { lines, stops: stopViews };
 }
 
-type Allocation = { shortage: number; stores: { deliveryId: string; quantity: number }[] };
+type Allocation = NonNullable<SheetRow["allocations"][string]>;
 
 /** Кому не довезли: единственный магазин подставляется сам, иначе выбор логиста, пока он подходит. */
 function shortageStores(
   line: { key: string; quantity: number; actual: number | null; stores: StoreQuantity[] },
   allocations: Record<string, Allocation>,
 ): StoreQuantity[] {
-  const shortage = round(line.quantity - (line.actual ?? line.quantity));
+  const shortage = missedByStores(line);
   if (shortage <= 0) return [];
   if (line.stores.length === 1) return [{ ...line.stores[0]!, quantity: shortage }];
   const saved = allocations[line.key];
@@ -403,6 +450,10 @@ export async function syncSentSheets(userName: string, date?: string) {
   }
 }
 
+/** Фото, сделанное до отзыва листа: остаётся в истории и новую загрузку не подтверждает. */
+const isPreviousPhoto = (sheet: SheetRow, photo: { createdAt: Date }) =>
+  !!sheet.sentAt && (sheet.status === "draft" || photo.createdAt < sheet.sentAt);
+
 async function toSheetDto(
   date: string, driverKey: string, plan: DriverPlan | undefined, sheet: SheetRow | undefined,
   actor: LoadingActor, database: Database,
@@ -426,10 +477,11 @@ async function toSheetDto(
     sentAt: sheet?.sentAt?.toISOString() ?? null,
     issuedAt: sheet?.issuedAt?.toISOString() ?? null,
     issuedByName: sheet?.issuedByName ?? null,
-    lines: content.lines.map((line) => ({ ...line, shortage: shortageStores(line, sheet?.allocations ?? {}) })),
+    lines: content.lines.map((line) => ({ ...line, ...outcome(line, sheet?.allocations ?? {}) })),
     stops: content.stops,
     photos: photos.map((photo) => ({
       id: photo.id, uploadedByName: photo.uploadedByName, createdAt: photo.createdAt.toISOString(),
+      previous: isPreviousPhoto(sheet!, photo),
     })),
     history: history.map((event) => ({
       createdAt: event.createdAt.toISOString(), userName: event.userName, action: event.action,
@@ -446,7 +498,7 @@ export async function listLoadingSheets(date: string, actor: LoadingActor) {
     const sheet = byDriver.get(key);
     // Склад не видит черновики; логисту пустой черновик без доставок не нужен.
     if (!actor.logistician) return !!sheet && sheet.status !== "draft";
-    return plan.drivers.has(key) || sheet!.status !== "draft";
+    return plan.drivers.has(key) || sheet!.status !== "draft" || !!sheet!.sentAt;
   });
   const sheets = await Promise.all(keys.map((key) =>
     toSheetDto(date, key, plan.drivers.get(key), byDriver.get(key), actor, db)));
@@ -556,8 +608,12 @@ export async function sendLoadingSheet(date: string, driverKey: string, actor: L
     if (sheet.status !== "draft") throw new LoadingSheetError("Лист уже отправлен складу");
     const content = currentContent(stops, sheet);
     if (!content.stops.length) throw new LoadingSheetError("В листе нет ни одного магазина");
+    // Пока отозванный лист был черновиком, график и заказы могли измениться.
+    for (const action of sheet.seen ? describeChanges(sheet.seen as PlanStop[], stops) : []) {
+      await record(tx, sheet.id, { ...actor, name: "автоматически" }, action);
+    }
     await save(tx, sheet.id, { status: "sent", sentAt: new Date(), baseline: content, seen: stops });
-    await record(tx, sheet.id, actor, "Лист отправлен складу");
+    await record(tx, sheet.id, actor, sheet.sentAt ? "Лист отправлен складу повторно" : "Лист отправлен складу");
     return getLoadingSheet(sheet.id, actor, tx);
   });
 }
@@ -632,7 +688,7 @@ export function addLoadingPhoto(id: string, objectPath: string, actor: LoadingAc
       .where(eq(deliveryPhotosTable.objectPath, objectPath));
     if (act) throw new LoadingSheetError("Файл уже используется", 400);
     const inserted = await tx.insert(loadingSheetPhotosTable)
-      .values({ sheetId: id, objectPath, uploadedByName: actor.name })
+      .values({ sheetId: id, objectPath, uploadedByName: actor.name, createdAt: new Date() })
       .onConflictDoNothing().returning();
     if (!inserted.length) throw new LoadingSheetError("Файл уже используется", 400);
     await record(tx, id, actor, "Добавлено фото загрузки");
@@ -643,6 +699,11 @@ export function deleteLoadingPhoto(id: string, photoId: string, actor: LoadingAc
   return withSheet(id, actor, async (tx, sheet) => {
     // После выдачи фото остаются как подтверждение.
     if (sheet.status === "issued") throw new LoadingSheetError("Лист выдан, фото удалить нельзя");
+    const [photo] = await tx.select().from(loadingSheetPhotosTable)
+      .where(and(eq(loadingSheetPhotosTable.id, photoId), eq(loadingSheetPhotosTable.sheetId, id)));
+    if (photo && isPreviousPhoto(sheet, photo)) {
+      throw new LoadingSheetError("Фото до отзыва остаётся в истории");
+    }
     const removed = await tx.delete(loadingSheetPhotosTable)
       .where(and(eq(loadingSheetPhotosTable.id, photoId), eq(loadingSheetPhotosTable.sheetId, id)))
       .returning();
@@ -653,9 +714,9 @@ export function deleteLoadingPhoto(id: string, photoId: string, actor: LoadingAc
 export function issueLoadingSheet(id: string, actor: LoadingActor) {
   return withSheet(id, actor, async (tx, sheet, stops) => {
     requireSent(sheet);
-    const [photo] = await tx.select({ id: loadingSheetPhotosTable.id }).from(loadingSheetPhotosTable)
-      .where(eq(loadingSheetPhotosTable.sheetId, id)).limit(1);
-    if (!photo) throw new LoadingSheetError("Приложите хотя бы одно фото загрузки");
+    const photos = await tx.select().from(loadingSheetPhotosTable)
+      .where(eq(loadingSheetPhotosTable.sheetId, id));
+    if (!photos.some((photo) => !isPreviousPhoto(sheet, photo))) throw new LoadingSheetError("Приложите хотя бы одно фото загрузки");
     const content = currentContent(await stops(), sheet);
     const lines = content.lines.filter((line) => line.quantity > 0)
       .map((line) => lineView(line, sheet.marks[line.key]));
@@ -700,14 +761,12 @@ export function setShortageStores(
       ? (found as IssuedSnapshot["lines"][number]).actual
       : lineView(found, sheet.marks[found.key]).actual;
     const line = { key: found.key, quantity: found.quantity, stores: found.stores ?? [], actual };
-    const shortage = round(line.quantity - (actual ?? line.quantity));
+    const shortage = missedByStores(line);
     if (shortage <= 0) throw new LoadingSheetError("По этой строке нехватки нет");
-    const expected = line.stores.reduce((sum, store) => sum + store.quantity, 0);
     for (const item of input.stores) {
       const store = line.stores.find((candidate) => candidate.deliveryId === item.deliveryId);
       if (!store) throw new LoadingSheetError("Этот магазин не ждал этот товар", 400);
-      // Если логист увеличил общее количество, магазинам может не хватить и сверх их заказа.
-      if (expected >= shortage && item.quantity > store.quantity) {
+      if (item.quantity > store.quantity) {
         throw new LoadingSheetError(`${store.siteName} ждал только ${store.quantity}`, 400);
       }
     }
@@ -720,10 +779,68 @@ export function setShortageStores(
       ? stores.map((store) => `${store.siteName} — ${store.quantity}`).join(", ")
       : "не указано";
     const before = shortageStores(line, sheet.allocations);
-    const allocations = { ...sheet.allocations, [line.key]: { shortage, stores: input.stores } };
+    const allocations = {
+      ...sheet.allocations,
+      [line.key]: { ...sheet.allocations[line.key], shortage, stores: input.stores },
+    };
     await save(tx, id, { allocations });
     await record(tx, id, actor,
       `Кому не хватило «${found.name}»: ${describe(before)} → ${describe(shortageStores(line, allocations))}`);
+  });
+}
+
+export function setSurplusStores(
+  id: string, input: { key: string; stores: { deliveryId: string; quantity: number }[]; spare: number },
+  actor: LoadingActor,
+) {
+  return withSheet(id, actor, async (tx, sheet, stops) => {
+    if (sheet.status === "draft") throw new LoadingSheetError("Лист ещё не отправлен складу");
+    const issued = sheet.status === "issued" ? (sheet.issued as IssuedSnapshot) : null;
+    const content = issued ?? currentContent(await stops(), sheet);
+    const line = content.lines.find((item) => item.key === input.key);
+    if (!line) throw new LoadingSheetError("Строка не найдена", 404);
+    const amount = surplusOf(line);
+    if (!amount) throw new LoadingSheetError("По этой строке излишка нет");
+    const ids = new Set(input.stores.map((item) => item.deliveryId));
+    if (ids.size !== input.stores.length ||
+      input.stores.some((item) => !content.stops.some((stop) => stop.deliveryId === item.deliveryId))) {
+      throw new LoadingSheetError("Такого магазина нет в листе", 400);
+    }
+    if (round(sum(input.stores) + input.spare) !== amount) {
+      throw new LoadingSheetError(`Магазины и запас вместе должны давать излишек: ${amount}`, 400);
+    }
+    const surplus = { amount, stores: input.stores, spare: input.spare };
+    const before = issued ? line : applySurplus(line, sheet.allocations[line.key]?.surplus, content.stops);
+    const next = applySurplus(line, surplus, content.stops);
+    const describe = (value: { given?: StoreQuantity[]; spare?: number }) => [
+      ...(value.given ?? []).map((store) => `${store.siteName} — ${store.quantity}`),
+      ...(value.spare ? [`запас — ${value.spare}`] : []),
+    ].join(", ") || "без магазина";
+    const allocations = {
+      ...sheet.allocations,
+      [line.key]: { ...(sheet.allocations[line.key] ?? { shortage: 0, stores: [] }), surplus },
+    };
+    const action = `Излишек «${line.name}» (${amount} ${line.unit}): ${describe(before)} → ${describe(next)}`;
+    if (issued) Object.assign(line, next);
+    await save(tx, id, { allocations, ...(issued ? { issued } : {}) });
+    await record(tx, id, actor, action);
+  });
+}
+
+export function recallLoadingSheet(id: string, reason: string, actor: LoadingActor) {
+  return withSheet(id, actor, async (tx, sheet, stops) => {
+    if (sheet.status === "issued") throw new LoadingSheetError("Лист уже выдан водителю, отозвать нельзя");
+    if (sheet.status !== "sent") throw new LoadingSheetError("Лист не отправлен складу");
+    if (!reason.trim()) throw new LoadingSheetError("Укажите причину", 400);
+    const lines = currentContent(await stops(), sheet).lines.map((line) => lineView(line, sheet.marks[line.key]));
+    const marked = lines.filter((line) => line.checked).map((line) =>
+      `${line.name} — ${line.actual ?? line.quantity} из ${line.quantity}${line.note ? ` (${line.note})` : ""}`);
+    await record(tx, id, actor, `Лист отозван со склада. Причина: ${reason.trim()}`);
+    if (marked.length) await record(tx, id, actor, `Отметки до отзыва: ${marked.join("; ")}`);
+    // Склад проверяет загрузку заново; решения логиста по излишку остаются.
+    const allocations = Object.fromEntries(Object.entries(sheet.allocations)
+      .map(([key, value]) => [key, { ...value, shortage: 0, stores: [] }]));
+    await save(tx, id, { status: "draft", marks: {}, allocations });
   });
 }
 

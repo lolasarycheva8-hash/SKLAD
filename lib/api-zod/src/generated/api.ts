@@ -8722,6 +8722,16 @@ export const ListLoadingSheetsResponse = zod.object({
               quantity: zod.number(),
             }),
           ),
+          given: zod.array(
+            zod.object({
+              deliveryId: zod.string().uuid(),
+              siteName: zod.string(),
+              quantity: zod.number(),
+            }),
+          ),
+          spare: zod.number(),
+          unassigned: zod.number(),
+          missed: zod.number(),
         }),
       ),
       stops: zod.array(
@@ -8746,6 +8756,7 @@ export const ListLoadingSheetsResponse = zod.object({
       ),
       photos: zod.array(
         zod.object({
+          previous: zod.boolean(),
           id: zod.string().uuid(),
           uploadedByName: zod.string(),
           createdAt: zod.string(),
@@ -8826,6 +8837,16 @@ export const UpdateLoadingSheetPlanResponse = zod.object({
           quantity: zod.number(),
         }),
       ),
+      given: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      spare: zod.number(),
+      unassigned: zod.number(),
+      missed: zod.number(),
     }),
   ),
   stops: zod.array(
@@ -8850,6 +8871,7 @@ export const UpdateLoadingSheetPlanResponse = zod.object({
   ),
   photos: zod.array(
     zod.object({
+      previous: zod.boolean(),
       id: zod.string().uuid(),
       uploadedByName: zod.string(),
       createdAt: zod.string(),
@@ -8921,6 +8943,16 @@ export const SendLoadingSheetResponse = zod.object({
           quantity: zod.number(),
         }),
       ),
+      given: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      spare: zod.number(),
+      unassigned: zod.number(),
+      missed: zod.number(),
     }),
   ),
   stops: zod.array(
@@ -8945,6 +8977,7 @@ export const SendLoadingSheetResponse = zod.object({
   ),
   photos: zod.array(
     zod.object({
+      previous: zod.boolean(),
       id: zod.string().uuid(),
       uploadedByName: zod.string(),
       createdAt: zod.string(),
@@ -9011,6 +9044,16 @@ export const GetLoadingSheetResponse = zod.object({
           quantity: zod.number(),
         }),
       ),
+      given: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      spare: zod.number(),
+      unassigned: zod.number(),
+      missed: zod.number(),
     }),
   ),
   stops: zod.array(
@@ -9035,6 +9078,7 @@ export const GetLoadingSheetResponse = zod.object({
   ),
   photos: zod.array(
     zod.object({
+      previous: zod.boolean(),
       id: zod.string().uuid(),
       uploadedByName: zod.string(),
       createdAt: zod.string(),
@@ -9113,6 +9157,16 @@ export const MarkLoadingSheetLineResponse = zod.object({
           quantity: zod.number(),
         }),
       ),
+      given: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      spare: zod.number(),
+      unassigned: zod.number(),
+      missed: zod.number(),
     }),
   ),
   stops: zod.array(
@@ -9137,6 +9191,7 @@ export const MarkLoadingSheetLineResponse = zod.object({
   ),
   photos: zod.array(
     zod.object({
+      previous: zod.boolean(),
       id: zod.string().uuid(),
       uploadedByName: zod.string(),
       createdAt: zod.string(),
@@ -9209,6 +9264,16 @@ export const CommentLoadingSheetResponse = zod.object({
           quantity: zod.number(),
         }),
       ),
+      given: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      spare: zod.number(),
+      unassigned: zod.number(),
+      missed: zod.number(),
     }),
   ),
   stops: zod.array(
@@ -9233,6 +9298,7 @@ export const CommentLoadingSheetResponse = zod.object({
   ),
   photos: zod.array(
     zod.object({
+      previous: zod.boolean(),
       id: zod.string().uuid(),
       uploadedByName: zod.string(),
       createdAt: zod.string(),
@@ -9315,6 +9381,16 @@ export const AddLoadingSheetPhotoResponse = zod.object({
           quantity: zod.number(),
         }),
       ),
+      given: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      spare: zod.number(),
+      unassigned: zod.number(),
+      missed: zod.number(),
     }),
   ),
   stops: zod.array(
@@ -9339,6 +9415,7 @@ export const AddLoadingSheetPhotoResponse = zod.object({
   ),
   photos: zod.array(
     zod.object({
+      previous: zod.boolean(),
       id: zod.string().uuid(),
       uploadedByName: zod.string(),
       createdAt: zod.string(),
@@ -9406,6 +9483,16 @@ export const DeleteLoadingSheetPhotoResponse = zod.object({
           quantity: zod.number(),
         }),
       ),
+      given: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      spare: zod.number(),
+      unassigned: zod.number(),
+      missed: zod.number(),
     }),
   ),
   stops: zod.array(
@@ -9430,6 +9517,7 @@ export const DeleteLoadingSheetPhotoResponse = zod.object({
   ),
   photos: zod.array(
     zod.object({
+      previous: zod.boolean(),
       id: zod.string().uuid(),
       uploadedByName: zod.string(),
       createdAt: zod.string(),
@@ -9496,6 +9584,16 @@ export const IssueLoadingSheetResponse = zod.object({
           quantity: zod.number(),
         }),
       ),
+      given: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      spare: zod.number(),
+      unassigned: zod.number(),
+      missed: zod.number(),
     }),
   ),
   stops: zod.array(
@@ -9520,6 +9618,7 @@ export const IssueLoadingSheetResponse = zod.object({
   ),
   photos: zod.array(
     zod.object({
+      previous: zod.boolean(),
       id: zod.string().uuid(),
       uploadedByName: zod.string(),
       createdAt: zod.string(),
@@ -9602,6 +9701,16 @@ export const SetLoadingSheetShortageStoresResponse = zod.object({
           quantity: zod.number(),
         }),
       ),
+      given: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      spare: zod.number(),
+      unassigned: zod.number(),
+      missed: zod.number(),
     }),
   ),
   stops: zod.array(
@@ -9626,6 +9735,232 @@ export const SetLoadingSheetShortageStoresResponse = zod.object({
   ),
   photos: zod.array(
     zod.object({
+      previous: zod.boolean(),
+      id: zod.string().uuid(),
+      uploadedByName: zod.string(),
+      createdAt: zod.string(),
+    }),
+  ),
+  history: zod.array(
+    zod.object({
+      createdAt: zod.string(),
+      userName: zod.string(),
+      action: zod.string(),
+    }),
+  ),
+});
+
+/**
+ * @summary setLoadingSheetSurplusStores
+ */
+export const SetLoadingSheetSurplusStoresParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const setLoadingSheetSurplusStoresBodySpareMin = 0;
+
+export const setLoadingSheetSurplusStoresBodyStoresItemQuantityExclusiveMin = 0;
+
+export const SetLoadingSheetSurplusStoresBody = zod.object({
+  key: zod.string(),
+  spare: zod.number().min(setLoadingSheetSurplusStoresBodySpareMin),
+  stores: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      quantity: zod
+        .number()
+        .gt(setLoadingSheetSurplusStoresBodyStoresItemQuantityExclusiveMin),
+    }),
+  ),
+});
+
+export const SetLoadingSheetSurplusStoresResponse = zod.object({
+  id: zod.string().nullable(),
+  date: zod.string(),
+  driverKey: zod.string(),
+  driverName: zod.string(),
+  status: zod.enum(["draft", "sent", "issued"]),
+  comment: zod.string(),
+  sentAt: zod.string().nullable(),
+  issuedAt: zod.string().nullable(),
+  issuedByName: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      key: zod.string(),
+      kind: zod.enum(["box", "item"]),
+      name: zod.string(),
+      unit: zod.string(),
+      detail: zod.string(),
+      quantity: zod.number(),
+      computed: zod.number(),
+      checked: zod.boolean(),
+      actual: zod.number().nullable(),
+      note: zod.string(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+      previous: zod.number().nullable(),
+      contents: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      stores: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      shortage: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      given: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      spare: zod.number(),
+      unassigned: zod.number(),
+      missed: zod.number(),
+    }),
+  ),
+  stops: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteName: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      type: zod.string(),
+      problem: zod.string(),
+      boxes: zod.array(zod.string()),
+      extras: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      removed: zod.boolean(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+    }),
+  ),
+  photos: zod.array(
+    zod.object({
+      previous: zod.boolean(),
+      id: zod.string().uuid(),
+      uploadedByName: zod.string(),
+      createdAt: zod.string(),
+    }),
+  ),
+  history: zod.array(
+    zod.object({
+      createdAt: zod.string(),
+      userName: zod.string(),
+      action: zod.string(),
+    }),
+  ),
+});
+
+/**
+ * @summary recallLoadingSheet
+ */
+export const RecallLoadingSheetParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const recallLoadingSheetBodyReasonMax = 500;
+
+export const RecallLoadingSheetBody = zod.object({
+  reason: zod.string().min(1).max(recallLoadingSheetBodyReasonMax),
+});
+
+export const RecallLoadingSheetResponse = zod.object({
+  id: zod.string().nullable(),
+  date: zod.string(),
+  driverKey: zod.string(),
+  driverName: zod.string(),
+  status: zod.enum(["draft", "sent", "issued"]),
+  comment: zod.string(),
+  sentAt: zod.string().nullable(),
+  issuedAt: zod.string().nullable(),
+  issuedByName: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      key: zod.string(),
+      kind: zod.enum(["box", "item"]),
+      name: zod.string(),
+      unit: zod.string(),
+      detail: zod.string(),
+      quantity: zod.number(),
+      computed: zod.number(),
+      checked: zod.boolean(),
+      actual: zod.number().nullable(),
+      note: zod.string(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+      previous: zod.number().nullable(),
+      contents: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      stores: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      shortage: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      given: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      spare: zod.number(),
+      unassigned: zod.number(),
+      missed: zod.number(),
+    }),
+  ),
+  stops: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteName: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      type: zod.string(),
+      problem: zod.string(),
+      boxes: zod.array(zod.string()),
+      extras: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      removed: zod.boolean(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+    }),
+  ),
+  photos: zod.array(
+    zod.object({
+      previous: zod.boolean(),
       id: zod.string().uuid(),
       uploadedByName: zod.string(),
       createdAt: zod.string(),
@@ -9702,6 +10037,16 @@ export const UpdateIssuedLoadingSheetLineResponse = zod.object({
           quantity: zod.number(),
         }),
       ),
+      given: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      spare: zod.number(),
+      unassigned: zod.number(),
+      missed: zod.number(),
     }),
   ),
   stops: zod.array(
@@ -9726,6 +10071,7 @@ export const UpdateIssuedLoadingSheetLineResponse = zod.object({
   ),
   photos: zod.array(
     zod.object({
+      previous: zod.boolean(),
       id: zod.string().uuid(),
       uploadedByName: zod.string(),
       createdAt: zod.string(),
