@@ -3538,6 +3538,15 @@ paths:
       parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheet'}}}}
+  /loading-sheets/{id}/shortage:
+    put:
+      operationId: setLoadingSheetShortageStores
+      tags: [loading-sheets]
+      summary: setLoadingSheetShortageStores
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheetShortageInput'}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheet'}}}}
   /loading-sheets/{id}/issued-line:
     patch:
       operationId: updateIssuedLoadingSheetLine
@@ -3561,7 +3570,9 @@ components:
       required: true
       schema: { type: string, format: uuid }
   schemas:
-    LoadingSheetLine: {type: object, required: [contents, key, kind, name, unit, detail, quantity, computed, checked, actual, note, change, previous], properties: {key: {type: string}, kind: {type: string, enum: [box, item]}, name: {type: string}, unit: {type: string}, detail: {type: string}, quantity: {type: number}, computed: {type: number}, checked: {type: boolean}, actual: {type: ["number", "null"]}, note: {type: string}, change: {type: string, enum: [none, new, changed, removed]}, previous: {type: ["number", "null"]}, contents: {type: array, items: {$ref: '#/components/schemas/LoadingSheetExtra'}}}}
+    LoadingSheetLine: {type: object, required: [stores, shortage, contents, key, kind, name, unit, detail, quantity, computed, checked, actual, note, change, previous], properties: {key: {type: string}, kind: {type: string, enum: [box, item]}, name: {type: string}, unit: {type: string}, detail: {type: string}, quantity: {type: number}, computed: {type: number}, checked: {type: boolean}, actual: {type: ["number", "null"]}, note: {type: string}, change: {type: string, enum: [none, new, changed, removed]}, previous: {type: ["number", "null"]}, contents: {type: array, items: {$ref: '#/components/schemas/LoadingSheetExtra'}}, stores: {type: array, items: {$ref: '#/components/schemas/LoadingSheetLineStore'}}, shortage: {type: array, items: {$ref: '#/components/schemas/LoadingSheetLineStore'}}}}
+    LoadingSheetLineStore: {type: object, required: [deliveryId, siteName, quantity], properties: {deliveryId: {type: string, format: uuid}, siteName: {type: string}, quantity: {type: number}}}
+    LoadingSheetShortageInput: {type: object, required: [key, stores], properties: {key: {type: string}, stores: {type: array, minItems: 1, items: {type: object, required: [deliveryId, quantity], properties: {deliveryId: {type: string, format: uuid}, quantity: {type: number, exclusiveMinimum: 0}}}}}}
     LoadingSheetExtra: {type: object, required: [name, unit, quantity], properties: {name: {type: string}, unit: {type: string}, quantity: {type: number}}}
     LoadingSheetStop: {type: object, required: [deliveryId, siteName, clientName, branch, type, problem, boxes, extras, removed, change], properties: {deliveryId: {type: string, format: uuid}, siteName: {type: string}, clientName: {type: string}, branch: {type: string}, type: {type: string}, problem: {type: string}, boxes: {type: array, items: {type: string}}, extras: {type: array, items: {$ref: '#/components/schemas/LoadingSheetExtra'}}, removed: {type: boolean}, change: {type: string, enum: [none, new, changed, removed]}}}
     LoadingSheetPhoto: {type: object, required: [id, uploadedByName, createdAt], properties: {id: {type: string, format: uuid}, uploadedByName: {type: string}, createdAt: {type: string}}}

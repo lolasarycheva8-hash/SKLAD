@@ -3,12 +3,12 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import {
   AddLoadingSheetPhotoBody, CommentLoadingSheetBody, GetLoadingSheetResponse, ListLoadingSheetsQueryParams,
   ListLoadingSheetsResponse, MarkLoadingSheetLineBody, RequestLoadingSheetUploadResponse,
-  SendLoadingSheetBody, UpdateIssuedLoadingSheetLineBody, UpdateLoadingSheetPlanBody,
+  SendLoadingSheetBody, SetLoadingSheetShortageStoresBody, UpdateIssuedLoadingSheetLineBody, UpdateLoadingSheetPlanBody,
 } from "@workspace/api-zod";
 import {
   addLoadingPhoto, assertPhotoAllowed, commentLoadingSheet, deleteLoadingPhoto, findLoadingPhoto,
   getLoadingSheet, issueLoadingSheet, listLoadingSheets, LoadingSheetError, markLoadingLine,
-  sendLoadingSheet, updateIssuedLine, updateLoadingPlan, type LoadingActor,
+  sendLoadingSheet, setShortageStores, updateIssuedLine, updateLoadingPlan, type LoadingActor,
 } from "../lib/loading-sheets";
 import { ObjectNotFoundError, ObjectStorageService } from "../lib/objectStorage";
 import { isDriverUser, isLogisticianRole } from "../lib/user-roles";
@@ -134,6 +134,9 @@ router.delete("/loading-sheets/:id/photos/:photoId", route(null, async (_body, a
 router.post("/loading-sheets/:id/issue", route(null, async (_body, actor, req, res) => {
   send(res, await issueLoadingSheet(sheetId(req), actor));
 }));
+router.put("/loading-sheets/:id/shortage", route(SetLoadingSheetShortageStoresBody, async (body, actor, req, res) => {
+  send(res, await setShortageStores(sheetId(req), body, actor));
+}, true));
 router.patch("/loading-sheets/:id/issued-line", route(UpdateIssuedLoadingSheetLineBody, async (body, actor, req, res) => {
   send(res, await updateIssuedLine(sheetId(req), body, actor));
 }, true));

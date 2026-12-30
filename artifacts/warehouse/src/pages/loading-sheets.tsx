@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   getListLoadingSheetsQueryKey, useAddLoadingSheetPhoto, useCommentLoadingSheet, useDeleteLoadingSheetPhoto,
   useIssueLoadingSheet, useListLoadingSheets, useMarkLoadingSheetLine, useRequestLoadingSheetUpload,
-  useSendLoadingSheet, useUpdateIssuedLoadingSheetLine, useUpdateLoadingSheetPlan,
+  useSendLoadingSheet, useSetLoadingSheetShortageStores, useUpdateIssuedLoadingSheetLine, useUpdateLoadingSheetPlan,
   type LoadingSheet, type LoadingSheetLine,
 } from "@workspace/api-client-react";
 import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Camera, Check, ChevronDown, Printer, X } from "lucide-react";
@@ -20,13 +20,17 @@ import { formatDay, missingContentWarning, moscowTime, moscowToday } from "@/lib
 
 
 const isShort = (line: LoadingSheetLine) => line.actual !== null && line.actual < line.quantity;
+const needsStore = (line: LoadingSheetLine) => isShort(line) && line.shortage.length === 0;
+const NO_STORE = "Не указано, кому не хватило";
 const required = (sheet: LoadingSheet) => sheet.lines.filter((line) => line.quantity > 0);
 const activeStops = (sheet: LoadingSheet) => sheet.stops.filter((stop) => !stop.removed);
 const hasChanges = (sheet: LoadingSheet) =>
   sheet.lines.some((line) => line.change !== "none") || sheet.stops.some((stop) => stop.change !== "none");
 
 export function sheetStatus(sheet: LoadingSheet): { label: string; className: string } {
-  const short = sheet.lines.filter(isShort).length;
+  // Сколько штук не хватает всего, а не сколько строк.
+  const short = Math.round(sheet.lines.filter(isShort)
+    .reduce((sum, line) => sum + line.quantity - line.actual!, 0) * 100) / 100;
   const shortText = short ? `, не хватает ${short}` : "";
   if (sheet.status === "draft") return { label: "Черновик", className: "bg-muted text-muted-foreground" };
   if (sheet.status === "issued") {
@@ -134,6 +138,9 @@ export default function LoadingSheetsPage() {
               {sheet.status === "sent" && hasChanges(sheet) && (
                 <Badge className="mt-2 ml-2 border-0 bg-orange-100 text-orange-800">Есть изменения</Badge>
               )}
+              {logistician && sheet.lines.some(needsStore) && (
+                <Badge className="mt-2 ml-2 border-0 bg-red-600 text-white">{NO_STORE}</Badge>
+              )}
             </button>
             {logistician && sheet.status === "draft" && (
               <Button className="w-full" disabled={send.isPending}
@@ -156,6 +163,8 @@ function SheetView({ sheet, logistician, options, back, sending, onSend }: {
   sending: boolean; onSend: () => void;
 }) {
   const plan = useUpdateLoadingSheetPlan(options);
+  const setStores = useSetLoadingSheetShortageStores(options);
+  const [choosing, setChoosing] = useState<LoadingSheetLine | null>(null);
   const [openBox, setOpenBox] = useState<string | null>(null);
   const mark = useMarkLoadingSheetLine(options);
   const issue = useIssueLoadingSheet(options);
@@ -229,6 +238,9 @@ function SheetView({ sheet, logistician, options, back, sending, onSend }: {
           {sent && ` · собрано ${done} из ${lines.length}`}
         </div>
         <Badge className={cn("mt-2 border-0", statusBadge.className)}>{statusBadge.label}</Badge>
+        {logistician && sheet.lines.some(needsStore) && (
+          <Badge className="mt-2 ml-2 border-0 bg-red-600 text-white">{NO_STORE}</Badge>
+        )}
         {issued && (
           <div className="mt-1 text-sm">Выдал {sheet.issuedByName}, {sheet.issuedAt && moscowTime(sheet.issuedAt)}</div>
         )}
@@ -256,8 +268,22 @@ function SheetView({ sheet, logistician, options, back, sending, onSend }: {
         <section className="rounded-md border border-red-200 bg-red-50 p-3 text-red-900">
           <h2 className="font-semibold uppercase text-sm mb-1">Не хватило</h2>
           {short.map((line) => (
-            <div key={line.key} className="flex justify-between gap-2 py-1">
-              <div>{line.name}{line.note && <div className="text-sm">{line.note}</div>}</div>
+            <div key={line.key} className="flex justify-between gap-2 py-1" data-testid="row-shortage">
+              <div>
+                {line.name}
+                {line.note && <div className="text-sm">{line.note}</div>}
+                {line.shortage.map((store) => (
+                  <div key={store.deliveryId} className="text-sm font-medium">
+                    {store.siteName}: не довезли {store.quantity} {line.unit}
+                  </div>
+                ))}
+                {logistician && needsStore(line) && <div className="text-sm font-semibold">{NO_STORE}</div>}
+                {logistician && line.stores.length > 1 && (
+                  <Button variant="outline" size="sm" className="mt-1" onClick={() => setChoosing(line)}>
+                    {line.shortage.length ? "Изменить магазины" : "Указать магазин"}
+                  </Button>
+                )}
+              </div>
               <b className="whitespace-nowrap">{line.actual} из {line.quantity}</b>
             </div>
           ))}
@@ -477,6 +503,13 @@ function SheetView({ sheet, logistician, options, back, sending, onSend }: {
         </details>
       )}
 
+      {choosing && id && (
+        <StoreDialog line={choosing} close={() => setChoosing(null)}
+          save={(stores) => {
+            setStores.mutate({ id, data: { key: choosing.key, stores } });
+            setChoosing(null);
+          }} />
+      )}
       {editing && id && (
         <FactDialog line={editing} issued={issued} close={() => setEditing(null)}
           save={(actual, note) => {
@@ -486,6 +519,49 @@ function SheetView({ sheet, logistician, options, back, sending, onSend }: {
           }} />
       )}
     </div>
+  );
+}
+
+function StoreDialog({ line, close, save }: {
+  line: LoadingSheetLine; close: () => void; save: (stores: { deliveryId: string; quantity: number }[]) => void;
+}) {
+  const shortage = Math.round((line.quantity - line.actual!) * 100) / 100;
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(line.shortage.map((store) => [store.deliveryId, String(store.quantity)])));
+  const chosen = line.stores
+    .map((store) => ({
+      deliveryId: store.deliveryId,
+      quantity: Number((values[store.deliveryId] ?? "").replace(",", ".")),
+      expected: store.quantity,
+    }))
+    .filter((store) => store.quantity !== 0);
+  const total = Math.round(chosen.reduce((sum, store) => sum + store.quantity, 0) * 100) / 100;
+  const covered = line.stores.reduce((sum, store) => sum + store.quantity, 0) >= shortage;
+  const valid = total === shortage &&
+    chosen.every((store) => store.quantity > 0 && (!covered || store.quantity <= store.expected));
+  return (
+    <Dialog open onOpenChange={(open) => !open && close()}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Кому не хватило: {line.name}</DialogTitle>
+          <DialogDescription>Не хватает {shortage} {line.unit}. Распределено {Number.isFinite(total) ? total : "—"}.</DialogDescription>
+        </DialogHeader>
+        {line.stores.map((store) => (
+          <label key={store.deliveryId} className="flex items-center justify-between gap-3 text-sm">
+            <span>{store.siteName} <span className="text-muted-foreground">ждал {store.quantity} {line.unit}</span></span>
+            <Input className="w-24" inputMode="decimal" placeholder="0" aria-label={`Не довезли: ${store.siteName}`}
+              value={values[store.deliveryId] ?? ""}
+              onChange={(event) => setValues({ ...values, [store.deliveryId]: event.target.value })} />
+          </label>
+        ))}
+        <DialogFooter>
+          <Button disabled={!valid} data-testid="button-save-stores"
+            onClick={() => save(chosen.map(({ deliveryId, quantity }) => ({ deliveryId, quantity })))}>
+            Сохранить
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

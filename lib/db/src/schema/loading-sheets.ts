@@ -17,6 +17,12 @@ export const loadingSheetsTable = pgTable("loading_sheets", {
   baseline: jsonb("baseline").$type<unknown>(),
   // Окончательный вид листа в момент выдачи водителю.
   issued: jsonb("issued").$type<unknown>(),
+  // Кому из магазинов не довезли (выбирает логист).
+  allocations: jsonb("allocations")
+    .$type<Record<string, { shortage: number; stores: { deliveryId: string; quantity: number }[] }>>()
+    .notNull().default({}),
+  // Состав, уже записанный в историю: с ним сравниваются следующие изменения.
+  seen: jsonb("seen").$type<unknown>(),
   comment: text("comment").notNull().default(""),
   sentAt: timestamp("sent_at", { withTimezone: true }),
   issuedAt: timestamp("issued_at", { withTimezone: true }),

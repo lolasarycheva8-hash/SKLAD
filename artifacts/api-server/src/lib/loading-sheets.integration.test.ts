@@ -8,7 +8,7 @@ import {
 } from "@workspace/db";
 import {
   addLoadingPhoto, issueLoadingSheet, listLoadingSheets, markLoadingLine, sendLoadingSheet,
-  updateIssuedLine, updateLoadingPlan,
+  setShortageStores, syncSentSheets, updateIssuedLine, updateLoadingPlan,
 } from "./loading-sheets";
 import { assignProductSet, saveProductSet } from "./product-sets";
 import { restrictStorekeeper } from "../middlewares/restrictStorekeeper";
@@ -123,6 +123,29 @@ test("лист загрузки: состав, отправка, нехватк�
     }
     await assert.rejects(mark(`item:${shovel!.id}`, 2), /Лист изменился/);
     await mark(`item:${shovel!.id}`, 3, 2);
+
+    const history = (await sheetOf())!.history.map((event) => event.action);
+    assert.ok(history.some((a) => a === `Изменён заказ · ${sites[3]!.name}: ${shovel!.name}, 2 → 3`), history.join("\n"));
+    assert.ok(history.some((a) => a.startsWith("Количество изменено вручную")));
+
+    // Моп ждут: заказ при коробочке (4), логист поставил 5; лопату — только один магазин.
+    assert.equal((await sheetOf())!.lines.find((l) => l.name === shovel!.name)!.shortage[0]!.siteName, sites[3]!.name);
+    const boxStores = (await sheetOf())!.lines[0]!.stores;
+    await markLoadingLine(id, { key: box, quantity: 2, checked: true, actual: 0, note: "" }, keeper);
+    assert.deepEqual((await sheetOf())!.lines[0]!.shortage, []);
+    const split = boxStores.map((store) => ({ deliveryId: store.deliveryId, quantity: 1 }));
+    await assert.rejects(setShortageStores(id, { key: box, stores: split.slice(1) }, logist), /должна равняться/);
+    await assert.rejects(setShortageStores(id, { key: box, stores: [{ ...split[0]!, quantity: 2 }] }, logist), /ждал только/);
+    sheet = await setShortageStores(id, { key: box, stores: split }, logist);
+    assert.equal(sheet.lines[0]!.shortage.length, 2);
+    assert.ok(sheet.history.some((event) => event.action.startsWith("Кому не хватило")));
+    await updateLoadingPlan({ date: DATE, driverKey: key, removedStopIds: [deliveries[2]!.id] }, logist);
+    await updateLoadingPlan({ date: DATE, driverKey: key, removedStopIds: [] }, logist);
+    // Изменение вне листа записывается с именем того, кто изменил.
+    await db.update(deliveriesTable).set({ legacyDriver: "другой" }).where(eq(deliveriesTable.id, deliveries[2]!.id));
+    await syncSentSheets("Диспетчер", DATE);
+    assert.ok((await sheetOf())!.history.some((event) =>
+      event.userName === "Диспетчер" && event.action.startsWith(`Изменена доставка · ${sites[2]!.name}`)));
 
     await assert.rejects(issueLoadingSheet(id, keeper), /фото/);
     await addLoadingPhoto(id, `/objects/uploads/${randomUUID()}`, keeper);

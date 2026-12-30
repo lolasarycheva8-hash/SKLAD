@@ -30,6 +30,7 @@ import { rejectOutOfRangeDates } from "../lib/date-range";
 import { applyDuePrices } from "../lib/product-prices";
 import { auditLog } from "../middlewares/auditLog";
 import { restrictStorekeeper } from "../middlewares/restrictStorekeeper";
+import { trackLoadingChanges } from "../middlewares/trackLoadingChanges";
 import loadingSheetsRouter from "./loading-sheets";
 
 const router: IRouter = Router();
@@ -41,6 +42,7 @@ router.use(rejectOutOfRangeDates);
 // Цены с наступившей датой должны быть в карточках до любого чтения, в том числе ботом.
 router.use((_req, _res, next) => { applyDuePrices().then(() => next(), next); });
 // External bot API authenticates with its own service keys, not Clerk.
+router.use(trackLoadingChanges);
 router.use(botRouter);
 
 router.use(requireAuth);

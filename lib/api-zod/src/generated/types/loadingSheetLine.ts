@@ -8,6 +8,7 @@
 import type { LoadingSheetExtra } from "./loadingSheetExtra";
 import type { LoadingSheetLineChange } from "./loadingSheetLineChange";
 import type { LoadingSheetLineKind } from "./loadingSheetLineKind";
+import type { LoadingSheetLineStore } from "./loadingSheetLineStore";
 
 export interface LoadingSheetLine {
   key: string;
@@ -25,4 +26,6 @@ export interface LoadingSheetLine {
   /** @nullable */
   previous: number | null;
   contents: LoadingSheetExtra[];
+  stores: LoadingSheetLineStore[];
+  shortage: LoadingSheetLineStore[];
 }

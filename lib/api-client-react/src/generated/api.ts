@@ -137,6 +137,7 @@ import type {
   LoadingSheetPhotoInput,
   LoadingSheetPlanInput,
   LoadingSheetSendInput,
+  LoadingSheetShortageInput,
   LoadingSheetUpload,
   MySiteSummary,
   NamedLookup,
@@ -15044,6 +15045,94 @@ export const useIssueLoadingSheet = <
   TContext
 > => {
   return useMutation(getIssueLoadingSheetMutationOptions(options));
+};
+
+export const getSetLoadingSheetShortageStoresUrl = (id: string) => {
+  return `/api/loading-sheets/${id}/shortage`;
+};
+
+/**
+ * @summary setLoadingSheetShortageStores
+ */
+export const setLoadingSheetShortageStores = async (
+  id: string,
+  loadingSheetShortageInput: LoadingSheetShortageInput,
+  options?: RequestInit,
+): Promise<LoadingSheet> => {
+  return customFetch<LoadingSheet>(getSetLoadingSheetShortageStoresUrl(id), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(loadingSheetShortageInput),
+  });
+};
+
+export const getSetLoadingSheetShortageStoresMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof setLoadingSheetShortageStores>>,
+    TError,
+    { id: string; data: BodyType<LoadingSheetShortageInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof setLoadingSheetShortageStores>>,
+  TError,
+  { id: string; data: BodyType<LoadingSheetShortageInput> },
+  TContext
+> => {
+  const mutationKey = ["setLoadingSheetShortageStores"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof setLoadingSheetShortageStores>>,
+    { id: string; data: BodyType<LoadingSheetShortageInput> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return setLoadingSheetShortageStores(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type SetLoadingSheetShortageStoresMutationResult = NonNullable<
+  Awaited<ReturnType<typeof setLoadingSheetShortageStores>>
+>;
+export type SetLoadingSheetShortageStoresMutationBody =
+  BodyType<LoadingSheetShortageInput>;
+export type SetLoadingSheetShortageStoresMutationError = ErrorType<unknown>;
+
+/**
+ * @summary setLoadingSheetShortageStores
+ */
+export const useSetLoadingSheetShortageStores = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof setLoadingSheetShortageStores>>,
+    TError,
+    { id: string; data: BodyType<LoadingSheetShortageInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof setLoadingSheetShortageStores>>,
+  TError,
+  { id: string; data: BodyType<LoadingSheetShortageInput> },
+  TContext
+> => {
+  return useMutation(getSetLoadingSheetShortageStoresMutationOptions(options));
 };
 
 export const getUpdateIssuedLoadingSheetLineUrl = (id: string) => {

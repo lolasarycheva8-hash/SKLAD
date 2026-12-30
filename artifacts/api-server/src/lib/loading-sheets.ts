@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   appUsersTable, clientsTable, db, deliveriesTable, deliveryPhotosTable, deliverySetOverridesTable,
   loadingSheetEventsTable, loadingSheetPhotosTable, loadingSheetsTable, orderItemsTable, ordersTable,
@@ -6,6 +6,7 @@ import {
 } from "@workspace/db";
 import { isSetType, loadCompositions } from "./product-sets";
 import { isAdditionalOrderType, isNoGoodsServiceType } from "./invoice-math";
+import { todayLocalISO } from "./deliveries";
 
 type Database = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type LoadingActor = { name: string; logistician: boolean };
@@ -28,7 +29,10 @@ type DriverPlan = { driverName: string; stops: PlanStop[] };
 type Line = {
   key: string; kind: "box" | "item"; name: string; unit: string; detail: string;
   quantity: number; computed: number; contents: Content[];
+  // Магазины листа, которые ждут этот товар, и сколько ждёт каждый.
+  stores: StoreQuantity[];
 };
+type StoreQuantity = { deliveryId: string; siteName: string; quantity: number };
 type StopView = Omit<PlanStop, "boxes" | "extras"> & {
   boxes: string[]; extras: { name: string; unit: string; quantity: number }[];
 };
@@ -41,6 +45,7 @@ type SheetRow = typeof loadingSheetsTable.$inferSelect;
 
 const capitalize = (value: string) => value.charAt(0).toLocaleUpperCase("ru") + value.slice(1);
 const byText = (a: string, b: string) => a.localeCompare(b, "ru", { numeric: true });
+const round = (value: number) => Math.round(value * 100) / 100;
 
 /** Что везти на дату, по водителям. Считается из графика, наборов и заказов; ничего не пишет. */
 export async function buildLoadingPlan(date: string, database: Database = db) {
@@ -206,15 +211,19 @@ function currentContent(stops: PlanStop[], sheet: SheetRow | undefined) {
   const lines = new Map<string, Line>();
   const add = (
     key: string, kind: Line["kind"], name: string, unit: string, detail: string, quantity: number,
-    contents: Content[] = [],
+    stop: PlanStop, contents: Content[] = [],
   ) => {
-    const line = lines.get(key) ?? { key, kind, name, unit, detail, contents, quantity: 0, computed: 0 };
-    line.computed = Math.round((line.computed + quantity) * 100) / 100;
+    const line = lines.get(key) ??
+      { key, kind, name, unit, detail, contents, quantity: 0, computed: 0, stores: [] as StoreQuantity[] };
+    line.computed = round(line.computed + quantity);
+    const store = line.stores.find((item) => item.deliveryId === stop.deliveryId);
+    if (store) store.quantity = round(store.quantity + quantity);
+    else line.stores.push({ deliveryId: stop.deliveryId, siteName: stop.siteName, quantity });
     lines.set(key, line);
   };
   for (const stop of active) {
-    for (const box of stop.boxes) add(box.key, "box", box.name, "шт", box.detail, 1, box.contents);
-    for (const extra of stop.extras) add(`item:${extra.productId}`, "item", extra.name, extra.unit, "", extra.quantity);
+    for (const box of stop.boxes) add(box.key, "box", box.name, "шт", box.detail, 1, stop, box.contents);
+    for (const extra of stop.extras) add(`item:${extra.productId}`, "item", extra.name, extra.unit, "", extra.quantity, stop);
   }
   const result = [...lines.values()].map((line) => ({
     ...line, quantity: sheet?.quantities[line.key] ?? line.computed,
@@ -231,7 +240,7 @@ function lineView(
   // Отметка действует, только пока количество не изменилось.
   const valid = mark && mark.quantity === line.quantity ? mark : undefined;
   return {
-    ...line, contents: line.contents ?? [], checked: valid?.checked ?? false, actual: valid?.actual ?? null, note: valid?.note ?? "",
+    ...line, contents: line.contents ?? [], stores: line.stores ?? [], checked: valid?.checked ?? false, actual: valid?.actual ?? null, note: valid?.note ?? "",
     change, previous,
   };
 }
@@ -240,7 +249,7 @@ function sheetContent(stops: PlanStop[], sheet: SheetRow | undefined, actor: Loa
   if (sheet?.status === "issued") {
     const issued = sheet.issued as IssuedSnapshot;
     return {
-      lines: issued.lines.map((line) => ({ ...line, contents: line.contents ?? [], checked: true, change: "none" as const, previous: null })),
+      lines: issued.lines.map((line) => ({ ...line, contents: line.contents ?? [], stores: line.stores ?? [], checked: true, change: "none" as const, previous: null })),
       stops: issued.stops.map((stop) => ({ ...stop, removed: false, change: "none" as const })),
     };
   }
@@ -287,6 +296,113 @@ function sheetContent(stops: PlanStop[], sheet: SheetRow | undefined, actor: Loa
   return { lines, stops: stopViews };
 }
 
+type Allocation = { shortage: number; stores: { deliveryId: string; quantity: number }[] };
+
+/** Кому не довезли: единственный магазин подставляется сам, иначе выбор логиста, пока он подходит. */
+function shortageStores(
+  line: { key: string; quantity: number; actual: number | null; stores: StoreQuantity[] },
+  allocations: Record<string, Allocation>,
+): StoreQuantity[] {
+  const shortage = round(line.quantity - (line.actual ?? line.quantity));
+  if (shortage <= 0) return [];
+  if (line.stores.length === 1) return [{ ...line.stores[0]!, quantity: shortage }];
+  const saved = allocations[line.key];
+  if (!saved || saved.shortage !== shortage) return [];
+  const chosen = saved.stores.flatMap((item) => {
+    const store = line.stores.find((candidate) => candidate.deliveryId === item.deliveryId);
+    return store ? [{ deliveryId: store.deliveryId, siteName: store.siteName, quantity: item.quantity }] : [];
+  });
+  return chosen.length === saved.stores.length ? chosen : [];
+}
+
+const storeLabel = (stores: StoreQuantity[]) =>
+  stores.length === 1 ? stores[0]!.siteName : "магазин не указан";
+
+function stopItems(stop: PlanStop) {
+  const items = new Map<string, { name: string; quantity: number; box: boolean; contents: Content[] }>();
+  for (const box of stop.boxes) items.set(box.key, { name: box.name, quantity: 1, box: true, contents: box.contents });
+  for (const extra of stop.extras) {
+    const key = `item:${extra.productId}`;
+    items.set(key, {
+      name: extra.name, box: false, contents: [],
+      quantity: round((items.get(key)?.quantity ?? 0) + extra.quantity),
+    });
+  }
+  return items;
+}
+
+/** Что изменилось в графике, заказах и наборах: по строке на магазин и товар. */
+function describeChanges(before: PlanStop[], after: PlanStop[]): string[] {
+  const events: string[] = [];
+  const old = new Map(before.map((stop) => [stop.deliveryId, stop]));
+  const now = new Map(after.map((stop) => [stop.deliveryId, stop]));
+  for (const id of new Set([...old.keys(), ...now.keys()])) {
+    const a = old.get(id);
+    const b = now.get(id);
+    const site = (b ?? a)!.siteName;
+    const first = events.length;
+    const was = a ? stopItems(a) : new Map<string, never>();
+    const is = b ? stopItems(b) : new Map<string, never>();
+    for (const key of new Set([...was.keys(), ...is.keys()])) {
+      const x = was.get(key);
+      const y = is.get(key);
+      const item = (y ?? x)!;
+      if ((x?.quantity ?? 0) !== (y?.quantity ?? 0)) {
+        const source = !a || !b || item.box ? "Изменена доставка" : "Изменён заказ";
+        events.push(`${source} · ${site}: ${item.name}, ${x?.quantity ?? 0} → ${y?.quantity ?? 0}`);
+      } else if (x && y && item.box) {
+        const names = new Set([...x.contents, ...y.contents].map((content) => content.name));
+        for (const name of names) {
+          const from = x.contents.find((content) => content.name === name)?.quantity ?? 0;
+          const to = y.contents.find((content) => content.name === name)?.quantity ?? 0;
+          if (from !== to) events.push(`Изменён набор · ${site}: ${item.name}, ${name}, ${from} → ${to}`);
+        }
+      }
+    }
+    if (events.length === first) {
+      if (!a) events.push(`Изменена доставка · ${site}: магазин добавлен, состав не задан`);
+      else if (!b) events.push(`Изменена доставка · ${site}: магазин убран из листа`);
+      else if (a.type !== b.type) {
+        events.push(`Изменена доставка · ${site}: тип «${a.type || "не указан"}» → «${b.type || "не указан"}»`);
+      }
+    }
+  }
+  return events;
+}
+
+/** Дописывает в историю отправленного листа всё, что изменилось с прошлой проверки. */
+async function syncHistory(database: Database, sheet: SheetRow, userName: string): Promise<SheetRow> {
+  if (sheet.status !== "sent" || !sheet.seen) return sheet;
+  const plan = await buildLoadingPlan(sheet.loadDate, database);
+  const current = orderStops(plan.drivers.get(sheet.driverKey)?.stops ?? [], sheet.stopOrder);
+  const events = describeChanges(sheet.seen as PlanStop[], current);
+  if (!events.length) return sheet;
+  for (const action of events) {
+    await database.insert(loadingSheetEventsTable)
+      .values({ sheetId: sheet.id, userName, action, createdAt: new Date() });
+  }
+  await save(database, sheet.id, { seen: current });
+  return { ...sheet, seen: current };
+}
+
+/** Вызывается после любого изменения в приложении, чтобы время и автор в истории были точными. */
+export async function syncSentSheets(userName: string, date?: string) {
+  const since = new Date(`${todayLocalISO()}T00:00:00Z`);
+  since.setUTCDate(since.getUTCDate() - 14);
+  const sheets = await db.select({ id: loadingSheetsTable.id }).from(loadingSheetsTable).where(and(
+    eq(loadingSheetsTable.status, "sent"),
+    date ? eq(loadingSheetsTable.loadDate, date)
+      : gte(loadingSheetsTable.loadDate, since.toISOString().slice(0, 10)),
+  ));
+  for (const { id } of sheets) {
+    await db.transaction(async (tx) => {
+      const [sheet] = await tx.select().from(loadingSheetsTable)
+        .where(eq(loadingSheetsTable.id, id)).for("update");
+      if (sheet) await syncHistory(tx, sheet, userName);
+    });
+  }
+}
+
 async function toSheetDto(
   date: string, driverKey: string, plan: DriverPlan | undefined, sheet: SheetRow | undefined,
   actor: LoadingActor, database: Database,
@@ -310,7 +426,7 @@ async function toSheetDto(
     sentAt: sheet?.sentAt?.toISOString() ?? null,
     issuedAt: sheet?.issuedAt?.toISOString() ?? null,
     issuedByName: sheet?.issuedByName ?? null,
-    lines: content.lines,
+    lines: content.lines.map((line) => ({ ...line, shortage: shortageStores(line, sheet?.allocations ?? {}) })),
     stops: content.stops,
     photos: photos.map((photo) => ({
       id: photo.id, uploadedByName: photo.uploadedByName, createdAt: photo.createdAt.toISOString(),
@@ -322,6 +438,7 @@ async function toSheetDto(
 }
 
 export async function listLoadingSheets(date: string, actor: LoadingActor) {
+  await syncSentSheets("автоматически", date);
   const plan = await buildLoadingPlan(date);
   const saved = await db.select().from(loadingSheetsTable).where(eq(loadingSheetsTable.loadDate, date));
   const byDriver = new Map(saved.map((sheet) => [sheet.driverKey, sheet]));
@@ -347,7 +464,12 @@ async function findSheet(id: string, actor: LoadingActor, database: Database, lo
 }
 
 export async function getLoadingSheet(id: string, actor: LoadingActor, database: Database = db) {
-  const sheet = await findSheet(id, actor, database);
+  let sheet = await findSheet(id, actor, database);
+  // Вне транзакции записи (прямое открытие листа) сначала дописываем историю.
+  if (database === db && sheet.status === "sent") {
+    await syncSentSheets("автоматически", sheet.loadDate);
+    sheet = await findSheet(id, actor, database);
+  }
   const plan = await buildLoadingPlan(sheet.loadDate, database);
   return toSheetDto(sheet.loadDate, sheet.driverKey, plan.drivers.get(sheet.driverKey), sheet, actor, database);
 }
@@ -375,7 +497,8 @@ async function openDraft(
     .where(and(eq(loadingSheetsTable.loadDate, date), eq(loadingSheetsTable.driverKey, driverKey)))
     .for("update");
   if (!row) throw new LoadingSheetError("У этого водителя нет доставок на выбранную дату", 404);
-  return { sheet: row, stops: orderStops(driver?.stops ?? [], row.stopOrder), actor };
+  const sheet = await syncHistory(database, row, "автоматически");
+  return { sheet, stops: orderStops(driver?.stops ?? [], sheet.stopOrder) };
 }
 
 export async function updateLoadingPlan(
@@ -396,11 +519,19 @@ export async function updateLoadingPlan(
     }
     if (input.removedStopIds) {
       patch.removedStopIds = input.removedStopIds;
-      for (const id of input.removedStopIds.filter((id) => !sheet.removedStopIds.includes(id))) {
-        await record(tx, sheet.id, actor, `Убран магазин: ${names.get(id) ?? "неизвестный"}`);
-      }
-      for (const id of sheet.removedStopIds.filter((id) => !input.removedStopIds!.includes(id))) {
-        await record(tx, sheet.id, actor, `Возвращён магазин: ${names.get(id) ?? "неизвестный"}`);
+      const changed = [
+        ...input.removedStopIds.filter((id) => !sheet.removedStopIds.includes(id)).map((id) => ({ id, removed: true })),
+        ...sheet.removedStopIds.filter((id) => !input.removedStopIds!.includes(id)).map((id) => ({ id, removed: false })),
+      ];
+      for (const { id, removed } of changed) {
+        const stop = stops.find((item) => item.deliveryId === id);
+        const title = `${removed ? "Магазин убран" : "Магазин возвращён"} вручную · ${stop?.siteName ?? "неизвестный"}`;
+        const items = stop ? [...stopItems(stop).values()] : [];
+        if (!items.length) await record(tx, sheet.id, actor, title);
+        for (const item of items) {
+          const move = removed ? `${item.quantity} → 0` : `0 → ${item.quantity}`;
+          await record(tx, sheet.id, actor, `${title}: ${item.name}, ${move}`);
+        }
       }
     }
     if (input.quantityKey !== undefined && input.quantity !== undefined) {
@@ -412,7 +543,7 @@ export async function updateLoadingPlan(
       else quantities[line.key] = input.quantity;
       patch.quantities = quantities;
       await record(tx, sheet.id, actor,
-        `Количество «${line.name}»: ${line.quantity} → ${quantities[line.key] ?? line.computed}`);
+        `Количество изменено вручную · весь лист: ${line.name}, ${line.quantity} → ${quantities[line.key] ?? line.computed}`);
     }
     if (Object.keys(patch).length) await save(tx, sheet.id, patch);
     return getLoadingSheet(sheet.id, actor, tx);
@@ -425,7 +556,7 @@ export async function sendLoadingSheet(date: string, driverKey: string, actor: L
     if (sheet.status !== "draft") throw new LoadingSheetError("Лист уже отправлен складу");
     const content = currentContent(stops, sheet);
     if (!content.stops.length) throw new LoadingSheetError("В листе нет ни одного магазина");
-    await save(tx, sheet.id, { status: "sent", sentAt: new Date(), baseline: content });
+    await save(tx, sheet.id, { status: "sent", sentAt: new Date(), baseline: content, seen: stops });
     await record(tx, sheet.id, actor, "Лист отправлен складу");
     return getLoadingSheet(sheet.id, actor, tx);
   });
@@ -436,7 +567,7 @@ async function withSheet(
   change: (tx: Database, sheet: SheetRow, stops: () => Promise<PlanStop[]>) => Promise<void>,
 ) {
   return db.transaction(async (tx) => {
-    const sheet = await findSheet(id, actor, tx, true);
+    const sheet = await syncHistory(tx, await findSheet(id, actor, tx, true), "автоматически");
     await change(tx, sheet, async () => {
       const plan = await buildLoadingPlan(sheet.loadDate, tx);
       return orderStops(plan.drivers.get(sheet.driverKey)?.stops ?? [], sheet.stopOrder);
@@ -469,8 +600,13 @@ export function markLoadingLine(
     if (!input.checked) delete marks[line.key];
     else marks[line.key] = { checked: true, actual, note: input.note.trim(), quantity: line.quantity };
     await save(tx, id, { marks });
-    if (input.checked && actual !== null) {
-      await record(tx, id, actor, `Не хватает «${line.name}»: ${actual} из ${line.quantity}`);
+    const before = lineView(line, sheet.marks[line.key]).actual;
+    const after = input.checked ? actual : null;
+    if (before !== after) {
+      const where = `${storeLabel(line.stores)}: ${line.name}`;
+      await record(tx, id, actor, after !== null
+        ? `Отмечена нехватка · ${where}, нужно ${line.quantity}, есть ${before ?? line.quantity} → ${after}`
+        : `Нехватка снята · ${where}, есть ${before} → ${line.quantity}`);
     }
   });
 }
@@ -546,7 +682,48 @@ export function updateIssuedLine(
     line.actual = input.actual === line.quantity ? null : input.actual;
     line.note = input.note.trim();
     await save(tx, id, { issued });
-    await record(tx, id, actor, `После выдачи «${line.name}»: ${before} → ${input.actual}`);
+    await record(tx, id, actor,
+      `После выдачи изменено количество · ${storeLabel(line.stores ?? [])}: ${line.name}, ${before} → ${input.actual}`);
+  });
+}
+
+export function setShortageStores(
+  id: string, input: { key: string; stores: { deliveryId: string; quantity: number }[] }, actor: LoadingActor,
+) {
+  return withSheet(id, actor, async (tx, sheet, stops) => {
+    if (sheet.status === "draft") throw new LoadingSheetError("Лист ещё не отправлен складу");
+    const found = sheet.status === "issued"
+      ? (sheet.issued as IssuedSnapshot).lines.find((item) => item.key === input.key)
+      : currentContent(await stops(), sheet).lines.find((item) => item.key === input.key);
+    if (!found) throw new LoadingSheetError("Строка не найдена", 404);
+    const actual = sheet.status === "issued"
+      ? (found as IssuedSnapshot["lines"][number]).actual
+      : lineView(found, sheet.marks[found.key]).actual;
+    const line = { key: found.key, quantity: found.quantity, stores: found.stores ?? [], actual };
+    const shortage = round(line.quantity - (actual ?? line.quantity));
+    if (shortage <= 0) throw new LoadingSheetError("По этой строке нехватки нет");
+    const expected = line.stores.reduce((sum, store) => sum + store.quantity, 0);
+    for (const item of input.stores) {
+      const store = line.stores.find((candidate) => candidate.deliveryId === item.deliveryId);
+      if (!store) throw new LoadingSheetError("Этот магазин не ждал этот товар", 400);
+      // Если логист увеличил общее количество, магазинам может не хватить и сверх их заказа.
+      if (expected >= shortage && item.quantity > store.quantity) {
+        throw new LoadingSheetError(`${store.siteName} ждал только ${store.quantity}`, 400);
+      }
+    }
+    const unique = new Set(input.stores.map((item) => item.deliveryId)).size;
+    const total = round(input.stores.reduce((sum, item) => sum + item.quantity, 0));
+    if (unique !== input.stores.length || total !== shortage) {
+      throw new LoadingSheetError(`Сумма по магазинам должна равняться нехватке: ${shortage}`, 400);
+    }
+    const describe = (stores: StoreQuantity[]) => stores.length
+      ? stores.map((store) => `${store.siteName} — ${store.quantity}`).join(", ")
+      : "не указано";
+    const before = shortageStores(line, sheet.allocations);
+    const allocations = { ...sheet.allocations, [line.key]: { shortage, stores: input.stores } };
+    await save(tx, id, { allocations });
+    await record(tx, id, actor,
+      `Кому не хватило «${found.name}»: ${describe(before)} → ${describe(shortageStores(line, allocations))}`);
   });
 }
 

@@ -29,6 +29,12 @@ export interface LoadingSheetExtra {
   quantity: number;
 }
 
+export interface LoadingSheetLineStore {
+  deliveryId: string;
+  siteName: string;
+  quantity: number;
+}
+
 export interface LoadingSheetLine {
   key: string;
   kind: LoadingSheetLineKind;
@@ -45,6 +51,20 @@ export interface LoadingSheetLine {
   /** @nullable */
   previous: number | null;
   contents: LoadingSheetExtra[];
+  stores: LoadingSheetLineStore[];
+  shortage: LoadingSheetLineStore[];
+}
+
+export type LoadingSheetShortageInputStoresItem = {
+  deliveryId: string;
+  /** @exclusiveMinimum 0 */
+  quantity: number;
+};
+
+export interface LoadingSheetShortageInput {
+  key: string;
+  /** @minItems 1 */
+  stores: LoadingSheetShortageInputStoresItem[];
 }
 
 export type LoadingSheetStopChange =

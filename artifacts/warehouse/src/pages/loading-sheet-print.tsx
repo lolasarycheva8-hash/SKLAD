@@ -66,6 +66,25 @@ export default function LoadingSheetPrint() {
           <Totals title="1. Коробочки" lines={lines.filter((line) => line.kind === "box")} total />
           <Totals title="2. Дополнительно" lines={lines.filter((line) => line.kind === "item")} />
         </div>
+        {lines.some((line) => line.actual !== null && line.actual < line.quantity) && (
+          <div className="mb-4 break-inside-avoid">
+            <h2 className="font-bold mb-1">Не хватило</h2>
+            <table className="w-full border-collapse">
+              <thead><tr><th className={cell}>Что</th><th className={cell}>Есть</th><th className={cell}>Кому не довезли</th></tr></thead>
+              <tbody>
+                {lines.filter((line) => line.actual !== null && line.actual < line.quantity).map((line) => (
+                  <tr key={line.key}>
+                    <td className={cell}>{line.name}{line.note && <div className="text-xs">{line.note}</div>}</td>
+                    <td className={cell}>{line.actual} из {line.quantity}</td>
+                    <td className={cell}>
+                      {line.shortage.map((store) => `${store.siteName} — ${store.quantity} ${line.unit}`).join("; ") || "не указано"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
         <h2 className="font-bold mb-1">3. Куда везём</h2>
         <table className="w-full border-collapse mb-6">
           <thead>
