@@ -5,6 +5,174 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+export type LoadingSheetLineKind =
+  (typeof LoadingSheetLineKind)[keyof typeof LoadingSheetLineKind];
+
+export const LoadingSheetLineKind = {
+  box: "box",
+  item: "item",
+} as const;
+
+export type LoadingSheetLineChange =
+  (typeof LoadingSheetLineChange)[keyof typeof LoadingSheetLineChange];
+
+export const LoadingSheetLineChange = {
+  none: "none",
+  new: "new",
+  changed: "changed",
+  removed: "removed",
+} as const;
+
+export interface LoadingSheetLine {
+  key: string;
+  kind: LoadingSheetLineKind;
+  name: string;
+  unit: string;
+  detail: string;
+  quantity: number;
+  computed: number;
+  checked: boolean;
+  /** @nullable */
+  actual: number | null;
+  note: string;
+  change: LoadingSheetLineChange;
+  /** @nullable */
+  previous: number | null;
+}
+
+export interface LoadingSheetExtra {
+  name: string;
+  unit: string;
+  quantity: number;
+}
+
+export type LoadingSheetStopChange =
+  (typeof LoadingSheetStopChange)[keyof typeof LoadingSheetStopChange];
+
+export const LoadingSheetStopChange = {
+  none: "none",
+  new: "new",
+  changed: "changed",
+  removed: "removed",
+} as const;
+
+export interface LoadingSheetStop {
+  deliveryId: string;
+  siteName: string;
+  clientName: string;
+  branch: string;
+  type: string;
+  problem: string;
+  boxes: string[];
+  extras: LoadingSheetExtra[];
+  removed: boolean;
+  change: LoadingSheetStopChange;
+}
+
+export interface LoadingSheetPhoto {
+  id: string;
+  uploadedByName: string;
+  createdAt: string;
+}
+
+export interface LoadingSheetEvent {
+  createdAt: string;
+  userName: string;
+  action: string;
+}
+
+export type LoadingSheetStatus =
+  (typeof LoadingSheetStatus)[keyof typeof LoadingSheetStatus];
+
+export const LoadingSheetStatus = {
+  draft: "draft",
+  sent: "sent",
+  issued: "issued",
+} as const;
+
+export interface LoadingSheet {
+  /** @nullable */
+  id: string | null;
+  date: string;
+  driverKey: string;
+  driverName: string;
+  status: LoadingSheetStatus;
+  comment: string;
+  /** @nullable */
+  sentAt: string | null;
+  /** @nullable */
+  issuedAt: string | null;
+  /** @nullable */
+  issuedByName: string | null;
+  lines: LoadingSheetLine[];
+  stops: LoadingSheetStop[];
+  photos: LoadingSheetPhoto[];
+  history: LoadingSheetEvent[];
+}
+
+export interface LoadingSheetList {
+  date: string;
+  sheets: LoadingSheet[];
+  unassigned: string[];
+}
+
+export interface LoadingSheetPlanInput {
+  /** @pattern ^20(2[5-9]|30)-\d{2}-\d{2}$ */
+  date: string;
+  /** @minLength 1 */
+  driverKey: string;
+  stopOrder?: string[];
+  removedStopIds?: string[];
+  quantityKey?: string;
+  /**
+   * @minimum 0
+   * @nullable
+   */
+  quantity?: number | null;
+}
+
+export interface LoadingSheetSendInput {
+  /** @pattern ^20(2[5-9]|30)-\d{2}-\d{2}$ */
+  date: string;
+  /** @minLength 1 */
+  driverKey: string;
+}
+
+export interface LoadingSheetMarkInput {
+  key: string;
+  quantity: number;
+  checked: boolean;
+  /**
+   * @minimum 0
+   * @nullable
+   */
+  actual: number | null;
+  /** @maxLength 500 */
+  note: string;
+}
+
+export interface LoadingSheetIssuedLineInput {
+  key: string;
+  /** @minimum 0 */
+  actual: number;
+  /** @maxLength 500 */
+  note: string;
+}
+
+export interface LoadingSheetCommentInput {
+  /** @maxLength 1000 */
+  comment: string;
+}
+
+export interface LoadingSheetUpload {
+  uploadURL: string;
+  objectPath: string;
+}
+
+export interface LoadingSheetPhotoInput {
+  objectPath: string;
+}
+
 export interface ScheduleFileRow {
   /** @minimum 2 */
   row: number;
@@ -1622,6 +1790,7 @@ export const UserRole = {
   driver: "driver",
   logistician: "logistician",
   manager: "manager",
+  storekeeper: "storekeeper",
 } as const;
 
 export interface AppUser {
@@ -2913,4 +3082,11 @@ export type GetDeliveryDashboardSummaryParams = {
    * Format YYYY-MM, defaults to current month
    */
   month?: CalendarMonth;
+};
+
+export type ListLoadingSheetsParams = {
+  /**
+   * @pattern ^20(2[5-9]|30)-\d{2}-\d{2}$
+   */
+  date: string;
 };

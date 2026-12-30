@@ -121,6 +121,7 @@ import type {
   ListInventoryRequestsParams,
   ListInvoicePayerAssignmentsParams,
   ListInvoicesParams,
+  ListLoadingSheetsParams,
   ListMyDeliveriesParams,
   ListOrderSummariesParams,
   ListOrdersParams,
@@ -128,6 +129,15 @@ import type {
   ListShipmentsParams,
   ListSiteChangeRequestsParams,
   ListSitesParams,
+  LoadingSheet,
+  LoadingSheetCommentInput,
+  LoadingSheetIssuedLineInput,
+  LoadingSheetList,
+  LoadingSheetMarkInput,
+  LoadingSheetPhotoInput,
+  LoadingSheetPlanInput,
+  LoadingSheetSendInput,
+  LoadingSheetUpload,
   MySiteSummary,
   NamedLookup,
   Order,
@@ -14163,3 +14173,963 @@ export function useGetDashboardSummary<
 
   return withQueryKey(query, queryOptions.queryKey);
 }
+
+export const getListLoadingSheetsUrl = (params: ListLoadingSheetsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/loading-sheets?${stringifiedParams}`
+    : `/api/loading-sheets`;
+};
+
+/**
+ * @summary listLoadingSheets
+ */
+export const listLoadingSheets = async (
+  params: ListLoadingSheetsParams,
+  options?: RequestInit,
+): Promise<LoadingSheetList> => {
+  return customFetch<LoadingSheetList>(getListLoadingSheetsUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListLoadingSheetsQueryKey = (
+  params?: ListLoadingSheetsParams,
+) => {
+  return [`/api/loading-sheets`, ...(params ? [params] : [])] as const;
+};
+
+export const getListLoadingSheetsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listLoadingSheets>>,
+  TError = ErrorType<unknown>,
+>(
+  params: ListLoadingSheetsParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listLoadingSheets>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getListLoadingSheetsQueryKey(params);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof listLoadingSheets>>
+  > = ({ signal }) => listLoadingSheets(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listLoadingSheets>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListLoadingSheetsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listLoadingSheets>>
+>;
+export type ListLoadingSheetsQueryError = ErrorType<unknown>;
+
+/**
+ * @summary listLoadingSheets
+ */
+
+export function useListLoadingSheets<
+  TData = Awaited<ReturnType<typeof listLoadingSheets>>,
+  TError = ErrorType<unknown>,
+>(
+  params: ListLoadingSheetsParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listLoadingSheets>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListLoadingSheetsQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getUpdateLoadingSheetPlanUrl = () => {
+  return `/api/loading-sheets/plan`;
+};
+
+/**
+ * @summary updateLoadingSheetPlan
+ */
+export const updateLoadingSheetPlan = async (
+  loadingSheetPlanInput: LoadingSheetPlanInput,
+  options?: RequestInit,
+): Promise<LoadingSheet> => {
+  return customFetch<LoadingSheet>(getUpdateLoadingSheetPlanUrl(), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(loadingSheetPlanInput),
+  });
+};
+
+export const getUpdateLoadingSheetPlanMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateLoadingSheetPlan>>,
+    TError,
+    { data: BodyType<LoadingSheetPlanInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateLoadingSheetPlan>>,
+  TError,
+  { data: BodyType<LoadingSheetPlanInput> },
+  TContext
+> => {
+  const mutationKey = ["updateLoadingSheetPlan"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateLoadingSheetPlan>>,
+    { data: BodyType<LoadingSheetPlanInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return updateLoadingSheetPlan(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateLoadingSheetPlanMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateLoadingSheetPlan>>
+>;
+export type UpdateLoadingSheetPlanMutationBody =
+  BodyType<LoadingSheetPlanInput>;
+export type UpdateLoadingSheetPlanMutationError = ErrorType<unknown>;
+
+/**
+ * @summary updateLoadingSheetPlan
+ */
+export const useUpdateLoadingSheetPlan = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateLoadingSheetPlan>>,
+    TError,
+    { data: BodyType<LoadingSheetPlanInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updateLoadingSheetPlan>>,
+  TError,
+  { data: BodyType<LoadingSheetPlanInput> },
+  TContext
+> => {
+  return useMutation(getUpdateLoadingSheetPlanMutationOptions(options));
+};
+
+export const getSendLoadingSheetUrl = () => {
+  return `/api/loading-sheets/send`;
+};
+
+/**
+ * @summary sendLoadingSheet
+ */
+export const sendLoadingSheet = async (
+  loadingSheetSendInput: LoadingSheetSendInput,
+  options?: RequestInit,
+): Promise<LoadingSheet> => {
+  return customFetch<LoadingSheet>(getSendLoadingSheetUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(loadingSheetSendInput),
+  });
+};
+
+export const getSendLoadingSheetMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof sendLoadingSheet>>,
+    TError,
+    { data: BodyType<LoadingSheetSendInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof sendLoadingSheet>>,
+  TError,
+  { data: BodyType<LoadingSheetSendInput> },
+  TContext
+> => {
+  const mutationKey = ["sendLoadingSheet"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof sendLoadingSheet>>,
+    { data: BodyType<LoadingSheetSendInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return sendLoadingSheet(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type SendLoadingSheetMutationResult = NonNullable<
+  Awaited<ReturnType<typeof sendLoadingSheet>>
+>;
+export type SendLoadingSheetMutationBody = BodyType<LoadingSheetSendInput>;
+export type SendLoadingSheetMutationError = ErrorType<unknown>;
+
+/**
+ * @summary sendLoadingSheet
+ */
+export const useSendLoadingSheet = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof sendLoadingSheet>>,
+    TError,
+    { data: BodyType<LoadingSheetSendInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof sendLoadingSheet>>,
+  TError,
+  { data: BodyType<LoadingSheetSendInput> },
+  TContext
+> => {
+  return useMutation(getSendLoadingSheetMutationOptions(options));
+};
+
+export const getGetLoadingSheetUrl = (id: string) => {
+  return `/api/loading-sheets/${id}`;
+};
+
+/**
+ * @summary getLoadingSheet
+ */
+export const getLoadingSheet = async (
+  id: string,
+  options?: RequestInit,
+): Promise<LoadingSheet> => {
+  return customFetch<LoadingSheet>(getGetLoadingSheetUrl(id), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetLoadingSheetQueryKey = (id: string) => {
+  return [`/api/loading-sheets/${id}`] as const;
+};
+
+export const getGetLoadingSheetQueryOptions = <
+  TData = Awaited<ReturnType<typeof getLoadingSheet>>,
+  TError = ErrorType<unknown>,
+>(
+  id: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getLoadingSheet>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetLoadingSheetQueryKey(id);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getLoadingSheet>>> = ({
+    signal,
+  }) => getLoadingSheet(id, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: id !== null && id !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof getLoadingSheet>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetLoadingSheetQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getLoadingSheet>>
+>;
+export type GetLoadingSheetQueryError = ErrorType<unknown>;
+
+/**
+ * @summary getLoadingSheet
+ */
+
+export function useGetLoadingSheet<
+  TData = Awaited<ReturnType<typeof getLoadingSheet>>,
+  TError = ErrorType<unknown>,
+>(
+  id: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getLoadingSheet>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetLoadingSheetQueryOptions(id, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getMarkLoadingSheetLineUrl = (id: string) => {
+  return `/api/loading-sheets/${id}/mark`;
+};
+
+/**
+ * @summary markLoadingSheetLine
+ */
+export const markLoadingSheetLine = async (
+  id: string,
+  loadingSheetMarkInput: LoadingSheetMarkInput,
+  options?: RequestInit,
+): Promise<LoadingSheet> => {
+  return customFetch<LoadingSheet>(getMarkLoadingSheetLineUrl(id), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(loadingSheetMarkInput),
+  });
+};
+
+export const getMarkLoadingSheetLineMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof markLoadingSheetLine>>,
+    TError,
+    { id: string; data: BodyType<LoadingSheetMarkInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof markLoadingSheetLine>>,
+  TError,
+  { id: string; data: BodyType<LoadingSheetMarkInput> },
+  TContext
+> => {
+  const mutationKey = ["markLoadingSheetLine"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof markLoadingSheetLine>>,
+    { id: string; data: BodyType<LoadingSheetMarkInput> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return markLoadingSheetLine(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type MarkLoadingSheetLineMutationResult = NonNullable<
+  Awaited<ReturnType<typeof markLoadingSheetLine>>
+>;
+export type MarkLoadingSheetLineMutationBody = BodyType<LoadingSheetMarkInput>;
+export type MarkLoadingSheetLineMutationError = ErrorType<unknown>;
+
+/**
+ * @summary markLoadingSheetLine
+ */
+export const useMarkLoadingSheetLine = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof markLoadingSheetLine>>,
+    TError,
+    { id: string; data: BodyType<LoadingSheetMarkInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof markLoadingSheetLine>>,
+  TError,
+  { id: string; data: BodyType<LoadingSheetMarkInput> },
+  TContext
+> => {
+  return useMutation(getMarkLoadingSheetLineMutationOptions(options));
+};
+
+export const getCommentLoadingSheetUrl = (id: string) => {
+  return `/api/loading-sheets/${id}/comment`;
+};
+
+/**
+ * @summary commentLoadingSheet
+ */
+export const commentLoadingSheet = async (
+  id: string,
+  loadingSheetCommentInput: LoadingSheetCommentInput,
+  options?: RequestInit,
+): Promise<LoadingSheet> => {
+  return customFetch<LoadingSheet>(getCommentLoadingSheetUrl(id), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(loadingSheetCommentInput),
+  });
+};
+
+export const getCommentLoadingSheetMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof commentLoadingSheet>>,
+    TError,
+    { id: string; data: BodyType<LoadingSheetCommentInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof commentLoadingSheet>>,
+  TError,
+  { id: string; data: BodyType<LoadingSheetCommentInput> },
+  TContext
+> => {
+  const mutationKey = ["commentLoadingSheet"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof commentLoadingSheet>>,
+    { id: string; data: BodyType<LoadingSheetCommentInput> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return commentLoadingSheet(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CommentLoadingSheetMutationResult = NonNullable<
+  Awaited<ReturnType<typeof commentLoadingSheet>>
+>;
+export type CommentLoadingSheetMutationBody =
+  BodyType<LoadingSheetCommentInput>;
+export type CommentLoadingSheetMutationError = ErrorType<unknown>;
+
+/**
+ * @summary commentLoadingSheet
+ */
+export const useCommentLoadingSheet = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof commentLoadingSheet>>,
+    TError,
+    { id: string; data: BodyType<LoadingSheetCommentInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof commentLoadingSheet>>,
+  TError,
+  { id: string; data: BodyType<LoadingSheetCommentInput> },
+  TContext
+> => {
+  return useMutation(getCommentLoadingSheetMutationOptions(options));
+};
+
+export const getRequestLoadingSheetUploadUrl = (id: string) => {
+  return `/api/loading-sheets/${id}/photo-upload`;
+};
+
+/**
+ * @summary requestLoadingSheetUpload
+ */
+export const requestLoadingSheetUpload = async (
+  id: string,
+  options?: RequestInit,
+): Promise<LoadingSheetUpload> => {
+  return customFetch<LoadingSheetUpload>(getRequestLoadingSheetUploadUrl(id), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getRequestLoadingSheetUploadMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof requestLoadingSheetUpload>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof requestLoadingSheetUpload>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  const mutationKey = ["requestLoadingSheetUpload"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof requestLoadingSheetUpload>>,
+    { id: string }
+  > = (props) => {
+    const { id } = props ?? {};
+
+    return requestLoadingSheetUpload(id, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RequestLoadingSheetUploadMutationResult = NonNullable<
+  Awaited<ReturnType<typeof requestLoadingSheetUpload>>
+>;
+
+export type RequestLoadingSheetUploadMutationError = ErrorType<unknown>;
+
+/**
+ * @summary requestLoadingSheetUpload
+ */
+export const useRequestLoadingSheetUpload = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof requestLoadingSheetUpload>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof requestLoadingSheetUpload>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  return useMutation(getRequestLoadingSheetUploadMutationOptions(options));
+};
+
+export const getAddLoadingSheetPhotoUrl = (id: string) => {
+  return `/api/loading-sheets/${id}/photos`;
+};
+
+/**
+ * @summary addLoadingSheetPhoto
+ */
+export const addLoadingSheetPhoto = async (
+  id: string,
+  loadingSheetPhotoInput: LoadingSheetPhotoInput,
+  options?: RequestInit,
+): Promise<LoadingSheet> => {
+  return customFetch<LoadingSheet>(getAddLoadingSheetPhotoUrl(id), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(loadingSheetPhotoInput),
+  });
+};
+
+export const getAddLoadingSheetPhotoMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof addLoadingSheetPhoto>>,
+    TError,
+    { id: string; data: BodyType<LoadingSheetPhotoInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof addLoadingSheetPhoto>>,
+  TError,
+  { id: string; data: BodyType<LoadingSheetPhotoInput> },
+  TContext
+> => {
+  const mutationKey = ["addLoadingSheetPhoto"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof addLoadingSheetPhoto>>,
+    { id: string; data: BodyType<LoadingSheetPhotoInput> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return addLoadingSheetPhoto(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type AddLoadingSheetPhotoMutationResult = NonNullable<
+  Awaited<ReturnType<typeof addLoadingSheetPhoto>>
+>;
+export type AddLoadingSheetPhotoMutationBody = BodyType<LoadingSheetPhotoInput>;
+export type AddLoadingSheetPhotoMutationError = ErrorType<unknown>;
+
+/**
+ * @summary addLoadingSheetPhoto
+ */
+export const useAddLoadingSheetPhoto = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof addLoadingSheetPhoto>>,
+    TError,
+    { id: string; data: BodyType<LoadingSheetPhotoInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof addLoadingSheetPhoto>>,
+  TError,
+  { id: string; data: BodyType<LoadingSheetPhotoInput> },
+  TContext
+> => {
+  return useMutation(getAddLoadingSheetPhotoMutationOptions(options));
+};
+
+export const getDeleteLoadingSheetPhotoUrl = (id: string, photoId: string) => {
+  return `/api/loading-sheets/${id}/photos/${photoId}`;
+};
+
+/**
+ * @summary deleteLoadingSheetPhoto
+ */
+export const deleteLoadingSheetPhoto = async (
+  id: string,
+  photoId: string,
+  options?: RequestInit,
+): Promise<LoadingSheet> => {
+  return customFetch<LoadingSheet>(getDeleteLoadingSheetPhotoUrl(id, photoId), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getDeleteLoadingSheetPhotoMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteLoadingSheetPhoto>>,
+    TError,
+    { id: string; photoId: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof deleteLoadingSheetPhoto>>,
+  TError,
+  { id: string; photoId: string },
+  TContext
+> => {
+  const mutationKey = ["deleteLoadingSheetPhoto"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof deleteLoadingSheetPhoto>>,
+    { id: string; photoId: string }
+  > = (props) => {
+    const { id, photoId } = props ?? {};
+
+    return deleteLoadingSheetPhoto(id, photoId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type DeleteLoadingSheetPhotoMutationResult = NonNullable<
+  Awaited<ReturnType<typeof deleteLoadingSheetPhoto>>
+>;
+
+export type DeleteLoadingSheetPhotoMutationError = ErrorType<unknown>;
+
+/**
+ * @summary deleteLoadingSheetPhoto
+ */
+export const useDeleteLoadingSheetPhoto = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof deleteLoadingSheetPhoto>>,
+    TError,
+    { id: string; photoId: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof deleteLoadingSheetPhoto>>,
+  TError,
+  { id: string; photoId: string },
+  TContext
+> => {
+  return useMutation(getDeleteLoadingSheetPhotoMutationOptions(options));
+};
+
+export const getIssueLoadingSheetUrl = (id: string) => {
+  return `/api/loading-sheets/${id}/issue`;
+};
+
+/**
+ * @summary issueLoadingSheet
+ */
+export const issueLoadingSheet = async (
+  id: string,
+  options?: RequestInit,
+): Promise<LoadingSheet> => {
+  return customFetch<LoadingSheet>(getIssueLoadingSheetUrl(id), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getIssueLoadingSheetMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof issueLoadingSheet>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof issueLoadingSheet>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  const mutationKey = ["issueLoadingSheet"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof issueLoadingSheet>>,
+    { id: string }
+  > = (props) => {
+    const { id } = props ?? {};
+
+    return issueLoadingSheet(id, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type IssueLoadingSheetMutationResult = NonNullable<
+  Awaited<ReturnType<typeof issueLoadingSheet>>
+>;
+
+export type IssueLoadingSheetMutationError = ErrorType<unknown>;
+
+/**
+ * @summary issueLoadingSheet
+ */
+export const useIssueLoadingSheet = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof issueLoadingSheet>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof issueLoadingSheet>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  return useMutation(getIssueLoadingSheetMutationOptions(options));
+};
+
+export const getUpdateIssuedLoadingSheetLineUrl = (id: string) => {
+  return `/api/loading-sheets/${id}/issued-line`;
+};
+
+/**
+ * @summary updateIssuedLoadingSheetLine
+ */
+export const updateIssuedLoadingSheetLine = async (
+  id: string,
+  loadingSheetIssuedLineInput: LoadingSheetIssuedLineInput,
+  options?: RequestInit,
+): Promise<LoadingSheet> => {
+  return customFetch<LoadingSheet>(getUpdateIssuedLoadingSheetLineUrl(id), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(loadingSheetIssuedLineInput),
+  });
+};
+
+export const getUpdateIssuedLoadingSheetLineMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateIssuedLoadingSheetLine>>,
+    TError,
+    { id: string; data: BodyType<LoadingSheetIssuedLineInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateIssuedLoadingSheetLine>>,
+  TError,
+  { id: string; data: BodyType<LoadingSheetIssuedLineInput> },
+  TContext
+> => {
+  const mutationKey = ["updateIssuedLoadingSheetLine"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateIssuedLoadingSheetLine>>,
+    { id: string; data: BodyType<LoadingSheetIssuedLineInput> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return updateIssuedLoadingSheetLine(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateIssuedLoadingSheetLineMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateIssuedLoadingSheetLine>>
+>;
+export type UpdateIssuedLoadingSheetLineMutationBody =
+  BodyType<LoadingSheetIssuedLineInput>;
+export type UpdateIssuedLoadingSheetLineMutationError = ErrorType<unknown>;
+
+/**
+ * @summary updateIssuedLoadingSheetLine
+ */
+export const useUpdateIssuedLoadingSheetLine = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateIssuedLoadingSheetLine>>,
+    TError,
+    { id: string; data: BodyType<LoadingSheetIssuedLineInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updateIssuedLoadingSheetLine>>,
+  TError,
+  { id: string; data: BodyType<LoadingSheetIssuedLineInput> },
+  TContext
+> => {
+  return useMutation(getUpdateIssuedLoadingSheetLineMutationOptions(options));
+};

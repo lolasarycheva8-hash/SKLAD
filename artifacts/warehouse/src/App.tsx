@@ -41,6 +41,8 @@ import Inventory from "@/pages/inventory";
 import Stock from "@/pages/stock";
 import { InvoiceDetailPage, InvoicesPage } from "@/pages/invoices";
 import ProductSetsPage from "@/pages/sets";
+import LoadingSheetsPage from "@/pages/loading-sheets";
+import LoadingSheetPrint from "@/pages/loading-sheet-print";
 import { PermissionsProvider, usePermissions } from "@/hooks/use-permissions";
 import type { Section } from "@workspace/api-client-react";
 
@@ -238,8 +240,9 @@ function ClerkQueryClientCacheInvalidator() {
 }
 
 function HomeRoute() {
-  const { isLoading, isAdmin, isDriver, canView } = usePermissions();
+  const { user, isLoading, isAdmin, isDriver, canView } = usePermissions();
   if (isLoading) return null;
+  if (user?.role === "storekeeper") return <Redirect to="/loading-sheets" />;
   if (!isAdmin && isDriver) return <Redirect to="/my" />;
   if (!isAdmin) {
     const first = (
@@ -263,6 +266,10 @@ function HomeRoute() {
 function FieldUserGuard({ children }: { children: React.ReactNode }) {
   const { user, isLoading, isAdmin, isDriver } = usePermissions();
   const [location] = useLocation();
+
+  if (!isLoading && user?.role === "storekeeper" && location !== "/loading-sheets") {
+    return <Redirect to="/loading-sheets" />;
+  }
 
   if (!isLoading && !isAdmin) {
     const hasSites = (user?.assignedSiteIds?.length ?? 0) > 0;
@@ -317,6 +324,15 @@ function InvoiceAccess({ component: Component }: { component: React.ComponentTyp
   return <Component />;
 }
 
+function LoadingSheetAccess({ component: Component }: { component: React.ComponentType }) {
+  const { user, isLoading, isDriver } = usePermissions();
+  if (isLoading) return null;
+  if (!user || (user.role !== "admin" && (isDriver || !["logistician", "manager", "storekeeper"].includes(user.role)))) {
+    return <Redirect to="/" />;
+  }
+  return <Component />;
+}
+
 function DeliveryEditorOnly({
   component: Component,
 }: {
@@ -357,6 +373,7 @@ function AuthenticatedApp() {
           <Route path="/shipments/:id"><SectionOnly section="shipments" component={ShipmentDetail} /></Route>
           <Route path="/inventory"><SectionOnly section="inventory" component={Inventory} /></Route>
           <Route path="/stock"><AdminOnly component={Stock} /></Route>
+          <Route path="/loading-sheets"><LoadingSheetAccess component={LoadingSheetsPage} /></Route>
           <Route path="/sets"><InvoiceAccess component={ProductSetsPage} /></Route>
           <Route path="/invoices/:id"><InvoiceAccess component={InvoiceDetailPage} /></Route>
           <Route path="/invoices"><InvoiceAccess component={InvoicesPage} /></Route>
@@ -449,6 +466,9 @@ function ClerkProviderWithRoutes() {
           </Route>
           <Route path="/receipts/:id/print">
             <ProtectedPrintRoute component={GoodsReceiptPrint} />
+          </Route>
+          <Route path="/loading-sheets/print">
+            <ProtectedPrintRoute component={LoadingSheetPrint} />
           </Route>
           <Route path="/sign-in/*?" component={SignInPage} />
           <Route path="/sign-up/*?" component={SignUpPage} />

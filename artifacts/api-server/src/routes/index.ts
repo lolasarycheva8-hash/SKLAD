@@ -29,6 +29,8 @@ import { requireAuth } from "../middlewares/requireAuth";
 import { rejectOutOfRangeDates } from "../lib/date-range";
 import { applyDuePrices } from "../lib/product-prices";
 import { auditLog } from "../middlewares/auditLog";
+import { restrictStorekeeper } from "../middlewares/restrictStorekeeper";
+import loadingSheetsRouter from "./loading-sheets";
 
 const router: IRouter = Router();
 
@@ -42,6 +44,7 @@ router.use((_req, _res, next) => { applyDuePrices().then(() => next(), next); })
 router.use(botRouter);
 
 router.use(requireAuth);
+router.use(restrictStorekeeper);
 
 // Record every mutating request (after auth so we know who did it).
 router.use(auditLog);
@@ -68,6 +71,7 @@ router.use(productSetsRouter);
 router.use(shipmentsRouter);
 router.use(inventoryRouter);
 router.use(inventoryRecordsRouter);
+router.use(loadingSheetsRouter);
 router.use(storageRouter);
 router.use(lookupsRouter);
 

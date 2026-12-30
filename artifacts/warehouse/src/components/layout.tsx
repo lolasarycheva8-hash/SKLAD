@@ -64,6 +64,7 @@ const DELIVERY_TYPES_NAV_ITEM: NavItem = {
 const STOCK_NAV_ITEM: NavItem = { href: "/stock", label: "Склад", icon: Warehouse };
 const ADMIN_NAV_ITEM: NavItem = { href: "/users", label: "Пользователи", icon: ShieldCheck };
 const AUDIT_NAV_ITEM: NavItem = { href: "/audit", label: "Журнал действий", icon: ScrollText };
+const LOADING_NAV_ITEM: NavItem = { href: "/loading-sheets", label: "Листы загрузки", icon: ClipboardList };
 const MY_DELIVERIES_ITEM: NavItem = { href: "/my", label: "Мои доставки", icon: CheckCircle2 };
 const MY_SITES_ITEM: NavItem = { href: "/my-sites", label: "Мои объекты", icon: ClipboardCheck };
 
@@ -92,7 +93,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
   }
 
   let navItems: NavItem[];
-  if (isFieldUser) {
+  if (user?.role === "storekeeper") {
+    navItems = [LOADING_NAV_ITEM];
+  } else if (isFieldUser) {
     // Водитель видит только свои полевые экраны.
     navItems = [
       MY_DELIVERIES_ITEM,
@@ -104,7 +107,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         (item) => isAdmin || (!!item.section && canView(item.section)),
       ),
       ...(user?.role === "admin" || user?.role === "logistician" || user?.role === "manager"
-        ? [{ href: "/invoices", label: "Счета", icon: ReceiptText }, { href: "/sets", label: "Наборы", icon: Boxes }]
+        ? [LOADING_NAV_ITEM, { href: "/invoices", label: "Счета", icon: ReceiptText }, { href: "/sets", label: "Наборы", icon: Boxes }]
         : []),
       ...(isAdmin
         ? [STOCK_NAV_ITEM, DELIVERY_TYPES_NAV_ITEM, ADMIN_NAV_ITEM, AUDIT_NAV_ITEM]

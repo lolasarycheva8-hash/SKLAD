@@ -430,6 +430,8 @@ export function createProductionDeliveryUploadCleanupDependencies(
   storageFinalizationTimeoutMs =
     DEFAULT_DELIVERY_UPLOAD_STORAGE_FINALIZATION_TIMEOUT_MS,
   storageListTimeoutMs = DEFAULT_DELIVERY_UPLOAD_STORAGE_LIST_TIMEOUT_MS,
+  // Другие таблицы с object_path, чьи файлы удалять нельзя (фото листов загрузки).
+  extraReferenceTables: any[] = [],
 ): LiveDeliveryUploadCleanupDependencies {
   if (
     !Number.isSafeInteger(storageFinalizationTimeoutMs) ||
@@ -488,6 +490,9 @@ export function createProductionDeliveryUploadCleanupDependencies(
       const rows = await database
         .select({ objectPath: deliveryPhotosTable.objectPath })
         .from(deliveryPhotosTable);
+      for (const table of extraReferenceTables) {
+        rows.push(...(await database.select({ objectPath: table.objectPath }).from(table)));
+      }
       return rows.map(({ objectPath }: { objectPath: string }) => objectPath);
     },
     resumePendingDeletions: async (database) => {

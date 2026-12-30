@@ -3455,6 +3455,99 @@ paths:
               schema:
                 $ref: "#/components/schemas/DashboardSummary"
 
+  /loading-sheets:
+    get:
+      operationId: listLoadingSheets
+      tags: [loading-sheets]
+      summary: listLoadingSheets
+      parameters: [{name: date, in: query, required: true, schema: {type: string, pattern: '^20(2[5-9]|30)-\d{2}-\d{2}$'}}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheetList'}}}}
+  /loading-sheets/plan:
+    put:
+      operationId: updateLoadingSheetPlan
+      tags: [loading-sheets]
+      summary: updateLoadingSheetPlan
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheetPlanInput'}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheet'}}}}
+  /loading-sheets/send:
+    post:
+      operationId: sendLoadingSheet
+      tags: [loading-sheets]
+      summary: sendLoadingSheet
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheetSendInput'}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheet'}}}}
+  /loading-sheets/{id}:
+    get:
+      operationId: getLoadingSheet
+      tags: [loading-sheets]
+      summary: getLoadingSheet
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheet'}}}}
+  /loading-sheets/{id}/mark:
+    post:
+      operationId: markLoadingSheetLine
+      tags: [loading-sheets]
+      summary: markLoadingSheetLine
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheetMarkInput'}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheet'}}}}
+  /loading-sheets/{id}/comment:
+    put:
+      operationId: commentLoadingSheet
+      tags: [loading-sheets]
+      summary: commentLoadingSheet
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheetCommentInput'}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheet'}}}}
+  /loading-sheets/{id}/photo-upload:
+    post:
+      operationId: requestLoadingSheetUpload
+      tags: [loading-sheets]
+      summary: requestLoadingSheetUpload
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheetUpload'}}}}
+  /loading-sheets/{id}/photos:
+    post:
+      operationId: addLoadingSheetPhoto
+      tags: [loading-sheets]
+      summary: addLoadingSheetPhoto
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheetPhotoInput'}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheet'}}}}
+  /loading-sheets/{id}/photos/{photoId}:
+    delete:
+      operationId: deleteLoadingSheetPhoto
+      tags: [loading-sheets]
+      summary: deleteLoadingSheetPhoto
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}, {name: photoId, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheet'}}}}
+  /loading-sheets/{id}/issue:
+    post:
+      operationId: issueLoadingSheet
+      tags: [loading-sheets]
+      summary: issueLoadingSheet
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheet'}}}}
+  /loading-sheets/{id}/issued-line:
+    patch:
+      operationId: updateIssuedLoadingSheetLine
+      tags: [loading-sheets]
+      summary: updateIssuedLoadingSheetLine
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheetIssuedLineInput'}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/LoadingSheet'}}}}
+
 components:
   securitySchemes:
     botKey:
@@ -3468,6 +3561,20 @@ components:
       required: true
       schema: { type: string, format: uuid }
   schemas:
+    LoadingSheetLine: {type: object, required: [key, kind, name, unit, detail, quantity, computed, checked, actual, note, change, previous], properties: {key: {type: string}, kind: {type: string, enum: [box, item]}, name: {type: string}, unit: {type: string}, detail: {type: string}, quantity: {type: number}, computed: {type: number}, checked: {type: boolean}, actual: {type: ["number", "null"]}, note: {type: string}, change: {type: string, enum: [none, new, changed, removed]}, previous: {type: ["number", "null"]}}}
+    LoadingSheetExtra: {type: object, required: [name, unit, quantity], properties: {name: {type: string}, unit: {type: string}, quantity: {type: number}}}
+    LoadingSheetStop: {type: object, required: [deliveryId, siteName, clientName, branch, type, problem, boxes, extras, removed, change], properties: {deliveryId: {type: string, format: uuid}, siteName: {type: string}, clientName: {type: string}, branch: {type: string}, type: {type: string}, problem: {type: string}, boxes: {type: array, items: {type: string}}, extras: {type: array, items: {$ref: '#/components/schemas/LoadingSheetExtra'}}, removed: {type: boolean}, change: {type: string, enum: [none, new, changed, removed]}}}
+    LoadingSheetPhoto: {type: object, required: [id, uploadedByName, createdAt], properties: {id: {type: string, format: uuid}, uploadedByName: {type: string}, createdAt: {type: string}}}
+    LoadingSheetEvent: {type: object, required: [createdAt, userName, action], properties: {createdAt: {type: string}, userName: {type: string}, action: {type: string}}}
+    LoadingSheet: {type: object, required: [id, date, driverKey, driverName, status, comment, sentAt, issuedAt, issuedByName, lines, stops, photos, history], properties: {id: {type: ["string", "null"]}, date: {type: string}, driverKey: {type: string}, driverName: {type: string}, status: {type: string, enum: [draft, sent, issued]}, comment: {type: string}, sentAt: {type: ["string", "null"]}, issuedAt: {type: ["string", "null"]}, issuedByName: {type: ["string", "null"]}, lines: {type: array, items: {$ref: '#/components/schemas/LoadingSheetLine'}}, stops: {type: array, items: {$ref: '#/components/schemas/LoadingSheetStop'}}, photos: {type: array, items: {$ref: '#/components/schemas/LoadingSheetPhoto'}}, history: {type: array, items: {$ref: '#/components/schemas/LoadingSheetEvent'}}}}
+    LoadingSheetList: {type: object, required: [date, sheets, unassigned], properties: {date: {type: string}, sheets: {type: array, items: {$ref: '#/components/schemas/LoadingSheet'}}, unassigned: {type: array, items: {type: string}}}}
+    LoadingSheetPlanInput: {type: object, required: [date, driverKey], properties: {date: {type: string, pattern: '^20(2[5-9]|30)-\d{2}-\d{2}$'}, driverKey: {type: string, minLength: 1}, stopOrder: {type: array, items: {type: string, format: uuid}}, removedStopIds: {type: array, items: {type: string, format: uuid}}, quantityKey: {type: string}, quantity: {type: ["number", "null"], minimum: 0}}}
+    LoadingSheetSendInput: {type: object, required: [date, driverKey], properties: {date: {type: string, pattern: '^20(2[5-9]|30)-\d{2}-\d{2}$'}, driverKey: {type: string, minLength: 1}}}
+    LoadingSheetMarkInput: {type: object, required: [key, quantity, checked, actual, note], properties: {key: {type: string}, quantity: {type: number}, checked: {type: boolean}, actual: {type: ["number", "null"], minimum: 0}, note: {type: string, maxLength: 500}}}
+    LoadingSheetIssuedLineInput: {type: object, required: [key, actual, note], properties: {key: {type: string}, actual: {type: number, minimum: 0}, note: {type: string, maxLength: 500}}}
+    LoadingSheetCommentInput: {type: object, required: [comment], properties: {comment: {type: string, maxLength: 1000}}}
+    LoadingSheetUpload: {type: object, required: [uploadURL, objectPath], properties: {uploadURL: {type: string}, objectPath: {type: string}}}
+    LoadingSheetPhotoInput: {type: object, required: [objectPath], properties: {objectPath: {type: string}}}
     ScheduleReviewInput:
       type: object
       required: [month, rows]
@@ -5594,7 +5701,7 @@ components:
 
     UserRole:
       type: string
-      enum: [admin, driver, logistician, manager]
+      enum: [admin, driver, logistician, manager, storekeeper]
 
     AppUser:
       type: object

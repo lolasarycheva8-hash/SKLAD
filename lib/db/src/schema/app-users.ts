@@ -7,6 +7,7 @@ export const userRoleEnum = pgEnum("user_role", [
   "driver",
   "logistician",
   "manager",
+  "storekeeper",
   // Legacy database values remain accepted so Publish only adds enum values
   // and existing production rows can be normalized by the application.
   "editor",

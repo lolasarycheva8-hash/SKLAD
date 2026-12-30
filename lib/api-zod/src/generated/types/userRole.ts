@@ -13,4 +13,5 @@ export const UserRole = {
   driver: "driver",
   logistician: "logistician",
   manager: "manager",
+  storekeeper: "storekeeper",
 } as const;

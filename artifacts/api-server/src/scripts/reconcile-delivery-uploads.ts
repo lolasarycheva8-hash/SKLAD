@@ -74,7 +74,7 @@ async function main(): Promise<number> {
   let pool: { end: () => Promise<void> } | undefined;
   let exitCode = 1;
   try {
-    const { db, deliveriesTable, deliveryPhotosTable, pool: dbPool } =
+    const { db, deliveriesTable, deliveryPhotosTable, loadingSheetPhotosTable, pool: dbPool } =
       await import("@workspace/db");
     pool = dbPool;
     const { ObjectStorageService } = await import("../lib/objectStorage");
@@ -97,6 +97,9 @@ async function main(): Promise<number> {
           debug: (bindings, _message) => writeJson(process.stdout, bindings),
           error: (bindings, _message) => writeJson(process.stderr, bindings),
         },
+        undefined,
+        undefined,
+        [loadingSheetPhotosTable],
       ),
       { dryRun: true, minimumAgeHours: options.minimumAgeHours },
     );

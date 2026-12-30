@@ -1,0 +1,458 @@
+import { useState } from "react";
+import { Link, useLocation, useSearch } from "wouter";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  getListLoadingSheetsQueryKey, useAddLoadingSheetPhoto, useCommentLoadingSheet, useDeleteLoadingSheetPhoto,
+  useIssueLoadingSheet, useListLoadingSheets, useMarkLoadingSheetLine, useRequestLoadingSheetUpload,
+  useSendLoadingSheet, useUpdateIssuedLoadingSheetLine, useUpdateLoadingSheetPlan,
+  type LoadingSheet, type LoadingSheetLine,
+} from "@workspace/api-client-react";
+import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Camera, Check, Printer, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useToast } from "@/hooks/use-toast";
+import { usePermissions } from "@/hooks/use-permissions";
+import { cn } from "@/lib/utils";
+
+export function todayISO(now = new Date()) {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+export const formatDay = (date: string) => `${date.slice(8, 10)}.${date.slice(5, 7)}`;
+const time = (value: string) =>
+  new Date(value).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+const isShort = (line: LoadingSheetLine) => line.actual !== null && line.actual < line.quantity;
+const required = (sheet: LoadingSheet) => sheet.lines.filter((line) => line.quantity > 0);
+const activeStops = (sheet: LoadingSheet) => sheet.stops.filter((stop) => !stop.removed);
+const hasChanges = (sheet: LoadingSheet) =>
+  sheet.lines.some((line) => line.change !== "none") || sheet.stops.some((stop) => stop.change !== "none");
+
+export function sheetStatus(sheet: LoadingSheet): { label: string; className: string } {
+  const short = sheet.lines.filter(isShort).length;
+  const shortText = short ? `, не хватает ${short}` : "";
+  if (sheet.status === "draft") return { label: "Черновик", className: "bg-muted text-muted-foreground" };
+  if (sheet.status === "issued") {
+    return { label: `Выдан водителю${shortText}`, className: short ? "bg-red-100 text-red-800" : "bg-green-100 text-green-800" };
+  }
+  const lines = required(sheet);
+  const done = lines.length > 0 && lines.every((line) => line.checked);
+  if (done) return { label: `Собран${shortText}`, className: short ? "bg-red-100 text-red-800" : "bg-green-100 text-green-800" };
+  if (short) return { label: `Собирается${shortText}`, className: "bg-red-100 text-red-800" };
+  return { label: "Отправлен складу", className: "bg-blue-100 text-blue-800" };
+}
+
+const CHANGE_LABEL = { new: "добавлено", changed: "изменено", removed: "убрано", none: "" } as const;
+
+export default function LoadingSheetsPage() {
+  const search = new URLSearchParams(useSearch());
+  const [, navigate] = useLocation();
+  const date = search.get("date") || todayISO();
+  const driver = search.get("driver");
+  const { user } = usePermissions();
+  const logistician = !!user && user.role !== "storekeeper";
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const { data, isLoading, isError } = useListLoadingSheets(
+    { date },
+    { query: { queryKey: getListLoadingSheetsQueryKey({ date }), refetchInterval: 20_000 } },
+  );
+  const refresh = () => queryClient.invalidateQueries({ queryKey: getListLoadingSheetsQueryKey({ date }) });
+  const options = {
+    mutation: {
+      onSettled: refresh,
+      onError: (error: unknown) => {
+        const message = (error as { data?: { error?: string } })?.data?.error;
+        toast({ title: message ?? "Не получилось, повторите", variant: "destructive" });
+      },
+    },
+  };
+  const send = useSendLoadingSheet(options);
+  const go = (next: { date?: string; driver?: string | null }) => {
+    const params = new URLSearchParams({ date: next.date ?? date });
+    if (next.driver) params.set("driver", next.driver);
+    navigate(`/loading-sheets?${params}`);
+  };
+  const selected = data?.sheets.find((sheet) => sheet.driverKey === driver);
+
+  if (selected) {
+    return (
+      <SheetView key={selected.driverKey} sheet={selected} logistician={logistician}
+        options={options} back={() => go({})} />
+    );
+  }
+
+  return (
+    <div className="max-w-3xl space-y-4">
+      <h1 className="text-2xl font-bold">Листы загрузки</h1>
+      <Input type="date" className="w-44" value={date} data-testid="input-loading-date"
+        onChange={(event) => event.target.value && go({ date: event.target.value })} />
+      {isLoading && <p className="text-muted-foreground">Загрузка...</p>}
+      {isError && <p className="text-red-700">Не удалось загрузить листы</p>}
+      {data && data.unassigned.length > 0 && (
+        <div className="rounded-md border border-orange-300 bg-orange-50 p-3 text-sm text-orange-900">
+          Без водителя, в листы не попали: {data.unassigned.join(", ")}
+        </div>
+      )}
+      {data && data.sheets.length === 0 && (
+        <p className="text-muted-foreground">
+          {logistician ? "На эту дату нет доставок с водителем" : "На эту дату складу ничего не отправлено"}
+        </p>
+      )}
+      {data?.sheets.map((sheet) => {
+        const status = sheetStatus(sheet);
+        return (
+          <div key={sheet.driverKey} className="rounded-lg border bg-card p-4 space-y-2" data-testid="card-loading-sheet">
+            <button className="w-full text-left" onClick={() => go({ driver: sheet.driverKey })}>
+              <div className="font-semibold text-lg">{sheet.driverName}</div>
+              <div className="text-sm text-muted-foreground">
+                {formatDay(sheet.date)} · магазинов {activeStops(sheet).length}
+              </div>
+              <Badge className={cn("mt-2 border-0", status.className)}>{status.label}</Badge>
+              {sheet.status === "sent" && hasChanges(sheet) && (
+                <Badge className="mt-2 ml-2 border-0 bg-orange-100 text-orange-800">Есть изменения</Badge>
+              )}
+            </button>
+            {logistician && sheet.status === "draft" && (
+              <Button className="w-full" disabled={send.isPending}
+                onClick={() => send.mutate({ data: { date, driverKey: sheet.driverKey } })}>
+                Отправить складу
+              </Button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+type Options = { mutation: { onSettled: () => unknown; onError: (error: unknown) => void } };
+
+function SheetView({ sheet, logistician, options, back }: {
+  sheet: LoadingSheet; logistician: boolean; options: Options; back: () => void;
+}) {
+  const plan = useUpdateLoadingSheetPlan(options);
+  const send = useSendLoadingSheet(options);
+  const mark = useMarkLoadingSheetLine(options);
+  const issue = useIssueLoadingSheet(options);
+  const comment = useCommentLoadingSheet(options);
+  const issuedLine = useUpdateIssuedLoadingSheetLine(options);
+  const requestUpload = useRequestLoadingSheetUpload(options);
+  const addPhoto = useAddLoadingSheetPhoto(options);
+  const deletePhoto = useDeleteLoadingSheetPhoto(options);
+  const { toast } = useToast();
+  const [editing, setEditing] = useState<LoadingSheetLine | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [commentDraft, setCommentDraft] = useState<string | null>(null);
+
+  const { id, status, date, driverKey } = sheet;
+  const sent = status === "sent";
+  const issued = status === "issued";
+  const lines = required(sheet);
+  const done = lines.filter((line) => line.checked).length;
+  const short = sheet.lines.filter(isShort);
+  const stops = activeStops(sheet);
+  const editPlan = (data: { stopOrder?: string[]; removedStopIds?: string[] }) =>
+    plan.mutate({ data: { date, driverKey, ...data } });
+  const removedByLogist = () => sheet.stops.filter((stop) => stop.removed).map((stop) => stop.deliveryId);
+
+  function move(index: number, step: number) {
+    const ids = stops.map((stop) => stop.deliveryId);
+    [ids[index], ids[index + step]] = [ids[index + step]!, ids[index]!];
+    editPlan({ stopOrder: ids });
+  }
+
+  async function upload(files: FileList | null) {
+    if (!files?.length || !id) return;
+    setUploading(true);
+    try {
+      for (const file of Array.from(files)) {
+        const target = await requestUpload.mutateAsync({ id });
+        const response = await fetch(target.uploadURL, {
+          method: "PUT", body: file, headers: { "Content-Type": file.type || "image/jpeg" },
+          signal: AbortSignal.timeout(120_000),
+        });
+        if (!response.ok) throw new Error("upload");
+        await addPhoto.mutateAsync({ id, data: { objectPath: target.objectPath } });
+      }
+    } catch {
+      toast({ title: "Фото не загрузилось, повторите", variant: "destructive" });
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  const statusBadge = sheetStatus(sheet);
+  const canMark = sent && !!id;
+
+  return (
+    <div className="max-w-3xl space-y-5">
+      <Button variant="ghost" size="sm" className="-ml-3" onClick={back}>
+        <ArrowLeft className="h-4 w-4 mr-1" /> Все листы
+      </Button>
+      <div>
+        <div className="flex items-start justify-between gap-3">
+          <h1 className="text-2xl font-bold">{sheet.driverName}</h1>
+          <Button variant="outline" size="sm" asChild>
+            <Link href={`/loading-sheets/print?date=${date}&driver=${encodeURIComponent(driverKey)}`}>
+              <Printer className="h-4 w-4 mr-1" /> Печать
+            </Link>
+          </Button>
+        </div>
+        <div className="text-sm text-muted-foreground">
+          {formatDay(date)} · магазинов {stops.length}
+          {sent && ` · собрано ${done} из ${lines.length}`}
+        </div>
+        <Badge className={cn("mt-2 border-0", statusBadge.className)}>{statusBadge.label}</Badge>
+        {issued && (
+          <div className="mt-1 text-sm">Выдал {sheet.issuedByName}, {sheet.issuedAt && time(sheet.issuedAt)}</div>
+        )}
+        {sent && (
+          <div className="mt-3 h-2 rounded bg-muted">
+            <div className="h-2 rounded bg-green-600" style={{ width: `${lines.length ? (done / lines.length) * 100 : 0}%` }} />
+          </div>
+        )}
+      </div>
+
+      {logistician && status === "draft" && (
+        <Button className="w-full" disabled={send.isPending} data-testid="button-send-sheet"
+          onClick={() => send.mutate({ data: { date, driverKey } })}>
+          Отправить складу
+        </Button>
+      )}
+
+      {short.length > 0 && (
+        <section className="rounded-md border border-red-200 bg-red-50 p-3 text-red-900">
+          <h2 className="font-semibold uppercase text-sm mb-1">Не хватило</h2>
+          {short.map((line) => (
+            <div key={line.key} className="flex justify-between gap-2 py-1">
+              <div>{line.name}{line.note && <div className="text-sm">{line.note}</div>}</div>
+              <b className="whitespace-nowrap">{line.actual} из {line.quantity}</b>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {(["box", "item"] as const).map((kind) => {
+        const group = sheet.lines.filter((line) => line.kind === kind);
+        if (!group.length) return null;
+        return (
+          <section key={kind}>
+            <h2 className="font-semibold mb-1">
+              {kind === "box"
+                ? `Коробочки и открывашки: ${group.reduce((sum, line) => sum + line.quantity, 0)}`
+                : "Дополнительно"}
+            </h2>
+            <div className="divide-y rounded-lg border bg-card">
+              {group.map((line) => (
+                <div key={line.key} data-testid="row-loading-line"
+                  className={cn("flex items-center gap-3 p-3",
+                    line.change !== "none" && "bg-amber-100", isShort(line) && "bg-red-50")}>
+                  {(canMark || issued) && line.quantity > 0 && (
+                    <button aria-label={`Отметить ${line.name}`} disabled={!canMark || mark.isPending}
+                      className={cn("h-8 w-8 shrink-0 rounded-md border-2 flex items-center justify-center",
+                        line.checked && (isShort(line) ? "bg-red-600 border-red-600 text-white" : "bg-green-600 border-green-600 text-white"))}
+                      onClick={() => mark.mutate({
+                        id: id!,
+                        data: { key: line.key, quantity: line.quantity, checked: !line.checked, actual: null, note: "" },
+                      })}>
+                      {line.checked && (isShort(line) ? <AlertTriangle className="h-4 w-4" /> : <Check className="h-5 w-5" />)}
+                    </button>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className={cn(line.change === "removed" && "line-through")}>{line.name}</div>
+                    {line.detail && <div className="text-xs text-muted-foreground">{line.detail}</div>}
+                    {line.change !== "none" && (
+                      <div className="text-xs text-amber-800">
+                        {CHANGE_LABEL[line.change]}{line.previous !== null && `, было ${line.previous}`}
+                      </div>
+                    )}
+                    {logistician && line.quantity !== line.computed && (
+                      <div className="text-xs text-muted-foreground">поправлено, по графику {line.computed}</div>
+                    )}
+                    {(canMark || (issued && logistician)) && line.quantity > 0 && (
+                      <button className="text-xs underline text-muted-foreground" onClick={() => setEditing(line)}>
+                        {issued ? "Исправить" : "Не хватает"}
+                      </button>
+                    )}
+                    {logistician && !issued && line.change !== "removed" && (
+                      <button className="text-xs underline text-muted-foreground ml-3"
+                        onClick={() => {
+                          const value = window.prompt(`Количество «${line.name}» (по графику ${line.computed})`, String(line.quantity));
+                          if (value === null) return;
+                          const quantity = value.trim() === "" ? null : Number(value.replace(",", "."));
+                          if (quantity !== null && !(quantity >= 0)) return;
+                          plan.mutate({ data: { date, driverKey, quantityKey: line.key, quantity } });
+                        }}>
+                        Изменить количество
+                      </button>
+                    )}
+                  </div>
+                  <div className="text-lg font-bold whitespace-nowrap">
+                    {isShort(line) ? `${line.actual} из ${line.quantity}` : line.quantity}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+      })}
+
+      <section>
+        <h2 className="font-semibold mb-1">Куда везём</h2>
+        <div className="divide-y rounded-lg border bg-card">
+          {sheet.stops.map((stop) => {
+            const index = stops.indexOf(stop);
+            return (
+              <div key={stop.deliveryId} data-testid="row-loading-stop"
+                className={cn("flex gap-3 p-3", stop.change !== "none" && "bg-amber-100", stop.removed && "opacity-60")}>
+                <div className="w-6 text-muted-foreground">{stop.removed ? "—" : index + 1}</div>
+                <div className="min-w-0 flex-1 text-sm">
+                  <div className={cn(stop.removed && "line-through")}>
+                    <b>{stop.siteName}</b> <span className="text-muted-foreground">{stop.clientName} · {stop.branch}</span>
+                  </div>
+                  <div>{[stop.type, ...stop.boxes].filter(Boolean).join(" · ")}</div>
+                  {stop.problem && <div className="font-medium text-orange-700">{stop.problem}</div>}
+                  {stop.extras.length > 0 && (
+                    <div className="text-muted-foreground">
+                      {stop.extras.map((extra) => `${extra.name} — ${extra.quantity} ${extra.unit}`).join("; ")}
+                    </div>
+                  )}
+                  {stop.change !== "none" && <div className="text-xs text-amber-800">{CHANGE_LABEL[stop.change]}</div>}
+                </div>
+                {logistician && !issued && !stop.removed && (
+                  <div className="flex items-start gap-1">
+                    <Button variant="ghost" size="icon" aria-label="Выше" disabled={index === 0 || plan.isPending}
+                      onClick={() => move(index, -1)}><ArrowUp className="h-4 w-4" /></Button>
+                    <Button variant="ghost" size="icon" aria-label="Ниже" disabled={index === stops.length - 1 || plan.isPending}
+                      onClick={() => move(index, 1)}><ArrowDown className="h-4 w-4" /></Button>
+                    <Button variant="ghost" size="icon" aria-label="Убрать магазин" disabled={plan.isPending}
+                      onClick={() => editPlan({ removedStopIds: [...removedByLogist(), stop.deliveryId] })}>
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </div>
+                )}
+                {logistician && !issued && stop.removed && (
+                  <Button variant="outline" size="sm" disabled={plan.isPending}
+                    onClick={() => editPlan({ removedStopIds: removedByLogist().filter((item) => item !== stop.deliveryId) })}>
+                    Вернуть
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {status !== "draft" && id && (
+        <>
+          <section>
+            <h2 className="font-semibold mb-2">Фото загрузки</h2>
+            <div className="flex flex-wrap gap-2">
+              {sheet.photos.map((photo, index) => (
+                <div key={photo.id} className="relative">
+                  <a href={`/api/loading-sheets/${id}/photos/${photo.id}`} target="_blank" rel="noreferrer">
+                    <img src={`/api/loading-sheets/${id}/photos/${photo.id}`} alt={`Фото ${index + 1}`}
+                      className="h-24 w-24 rounded-md border object-cover" />
+                  </a>
+                  {!issued && (
+                    <button aria-label="Удалить фото" className="absolute right-1 top-1 rounded bg-black/60 p-1 text-white"
+                      onClick={() => deletePhoto.mutate({ id, photoId: photo.id })}>
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              ))}
+              {(sent || logistician) && (
+                <label className="h-24 w-24 cursor-pointer rounded-md border-2 border-dashed flex flex-col items-center justify-center text-xs text-center">
+                  <Camera className="h-5 w-5 mb-1" />
+                  {uploading ? "Загрузка..." : "Добавить фото"}
+                  <input type="file" accept="image/*" multiple className="sr-only" disabled={uploading}
+                    data-testid="input-loading-photo"
+                    onChange={(event) => { void upload(event.target.files); event.target.value = ""; }} />
+                </label>
+              )}
+            </div>
+          </section>
+          <section>
+            <h2 className="font-semibold mb-2">Комментарий</h2>
+            {sent || logistician ? (
+              <Textarea value={commentDraft ?? sheet.comment} maxLength={1000}
+                onChange={(event) => setCommentDraft(event.target.value)}
+                onBlur={() => {
+                  if (commentDraft !== null && commentDraft !== sheet.comment) {
+                    comment.mutate({ id, data: { comment: commentDraft } }, { onSuccess: () => setCommentDraft(null) });
+                  }
+                }} />
+            ) : <p className="text-sm">{sheet.comment || "—"}</p>}
+          </section>
+        </>
+      )}
+
+      {sent && id && (
+        <div className="space-y-2">
+          <Button className="w-full h-12 text-base" data-testid="button-issue-sheet"
+            disabled={issue.isPending || sheet.photos.length === 0 || done < lines.length}
+            onClick={() => issue.mutate({ id })}>
+            Выдано водителю
+          </Button>
+          <p className="text-sm text-muted-foreground">
+            {sheet.photos.length === 0 ? "Приложите хотя бы одно фото загрузки. " : ""}
+            {done < lines.length ? `Отметьте все строки, осталось ${lines.length - done}. ` : ""}
+            Время и имя запишутся сами. После выдачи изменить лист может только логист.
+          </p>
+        </div>
+      )}
+
+      {sheet.history.length > 0 && (
+        <details className="text-sm">
+          <summary className="cursor-pointer font-semibold">История</summary>
+          {sheet.history.map((event, index) => (
+            <div key={index} className="py-1 text-muted-foreground">
+              {time(event.createdAt)} · {event.userName} · {event.action}
+            </div>
+          ))}
+        </details>
+      )}
+
+      {editing && id && (
+        <FactDialog line={editing} issued={issued} close={() => setEditing(null)}
+          save={(actual, note) => {
+            if (issued) issuedLine.mutate({ id, data: { key: editing.key, actual, note } });
+            else mark.mutate({ id, data: { key: editing.key, quantity: editing.quantity, checked: true, actual, note } });
+            setEditing(null);
+          }} />
+      )}
+    </div>
+  );
+}
+
+function FactDialog({ line, issued, close, save }: {
+  line: LoadingSheetLine; issued: boolean; close: () => void; save: (actual: number, note: string) => void;
+}) {
+  const [actual, setActual] = useState(String(line.actual ?? (issued ? line.quantity : "")));
+  const [note, setNote] = useState(line.note);
+  const value = Number(actual.replace(",", "."));
+  const valid = actual.trim() !== "" && value >= 0 && value <= line.quantity;
+  return (
+    <Dialog open onOpenChange={(open) => !open && close()}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>{line.name}: нужно {line.quantity}</DialogTitle></DialogHeader>
+        <label className="text-sm space-y-1">
+          <span>Сколько есть на самом деле</span>
+          <Input inputMode="decimal" value={actual} onChange={(event) => setActual(event.target.value)}
+            data-testid="input-loading-actual" />
+        </label>
+        <label className="text-sm space-y-1">
+          <span>Пояснение</span>
+          <Input value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} />
+        </label>
+        <DialogFooter>
+          <Button disabled={!valid} onClick={() => save(value, note)}>Сохранить</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

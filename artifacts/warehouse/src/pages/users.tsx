@@ -63,6 +63,7 @@ const ROLE_LABELS: Record<UserRole, string> = {
   driver: "Водитель",
   logistician: "Логист",
   manager: "Руководитель",
+  storekeeper: "Кладовщик",
 };
 
 const SECTION_LABELS: Record<Section, string> = {
@@ -313,7 +314,9 @@ function UserRow({
           <span className="text-muted-foreground text-sm">
             {role === "admin"
               ? "Полный доступ"
-              : "Полевой доступ: свои доставки и инвентарь"}
+              : role === "storekeeper"
+                ? "Только листы загрузки"
+                : "Полевой доступ: свои доставки и инвентарь"}
           </span>
         )}
       </TableCell>

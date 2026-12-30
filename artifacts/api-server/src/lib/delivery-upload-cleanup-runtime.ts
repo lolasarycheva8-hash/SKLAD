@@ -3,6 +3,7 @@ import {
   deliveriesTable,
   deliveryPhotosTable,
   deliveryUploadCleanupStatusTable,
+  loadingSheetPhotosTable,
 } from "@workspace/db";
 
 import { logger } from "./logger";
@@ -30,6 +31,9 @@ const dependencies = createProductionDeliveryUploadCleanupDependencies(
   deliveryPhotosTable,
   objectStorage,
   logger,
+  undefined,
+  undefined,
+  [loadingSheetPhotosTable],
 );
 
 const writeAutomaticCleanupStatus = createAutomaticCleanupStatusWriter(

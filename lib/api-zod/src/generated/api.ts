@@ -4521,7 +4521,7 @@ export const GetCurrentUserResponse = zod.object({
   email: zod.string(),
   name: zod.string().nullable(),
   phone: zod.string().nullable(),
-  role: zod.enum(["admin", "driver", "logistician", "manager"]),
+  role: zod.enum(["admin", "driver", "logistician", "manager", "storekeeper"]),
   isDriver: zod.boolean().describe("Legacy-флаг водительской учётной записи"),
   editableSections: zod
     .array(
@@ -4555,7 +4555,7 @@ export const ListUsersResponseItem = zod.object({
   email: zod.string(),
   name: zod.string().nullable(),
   phone: zod.string().nullable(),
-  role: zod.enum(["admin", "driver", "logistician", "manager"]),
+  role: zod.enum(["admin", "driver", "logistician", "manager", "storekeeper"]),
   isDriver: zod.boolean().describe("Legacy-флаг водительской учётной записи"),
   editableSections: zod
     .array(
@@ -4602,7 +4602,7 @@ export const UpdateUserRoleBody = zod.object({
   email: zod.string().email().optional(),
   name: zod.string().nullish(),
   phone: zod.string().nullish(),
-  role: zod.enum(["admin", "driver", "logistician", "manager"]),
+  role: zod.enum(["admin", "driver", "logistician", "manager", "storekeeper"]),
   editableSections: zod
     .array(
       zod.enum([
@@ -4626,7 +4626,7 @@ export const UpdateUserRoleResponse = zod.object({
   email: zod.string(),
   name: zod.string().nullable(),
   phone: zod.string().nullable(),
-  role: zod.enum(["admin", "driver", "logistician", "manager"]),
+  role: zod.enum(["admin", "driver", "logistician", "manager", "storekeeper"]),
   isDriver: zod.boolean().describe("Legacy-флаг водительской учётной записи"),
   editableSections: zod
     .array(
@@ -4835,7 +4835,7 @@ export const CreateUserBody = zod.object({
   email: zod.string().email(),
   password: zod.string().min(createUserBodyPasswordMin),
   name: zod.string().nullish(),
-  role: zod.enum(["admin", "driver", "logistician", "manager"]),
+  role: zod.enum(["admin", "driver", "logistician", "manager", "storekeeper"]),
   editableSections: zod
     .array(
       zod.enum([
@@ -4858,7 +4858,7 @@ export const CreateUserResponse = zod.object({
   email: zod.string(),
   name: zod.string().nullable(),
   phone: zod.string().nullable(),
-  role: zod.enum(["admin", "driver", "logistician", "manager"]),
+  role: zod.enum(["admin", "driver", "logistician", "manager", "storekeeper"]),
   isDriver: zod.boolean().describe("Legacy-флаг водительской учётной записи"),
   editableSections: zod
     .array(
@@ -8661,4 +8661,765 @@ export const GetDashboardSummaryResponse = zod.object({
   lowStockCount: zod
     .number()
     .describe("Товары с остатком менее 30% от минимального"),
+});
+
+/**
+ * @summary listLoadingSheets
+ */
+export const listLoadingSheetsQueryDateRegExp = new RegExp(
+  "^20(2[5-9]|30)-\\d{2}-\\d{2}$",
+);
+
+export const ListLoadingSheetsQueryParams = zod.object({
+  date: zod.coerce.string().regex(listLoadingSheetsQueryDateRegExp),
+});
+
+export const ListLoadingSheetsResponse = zod.object({
+  date: zod.string(),
+  sheets: zod.array(
+    zod.object({
+      id: zod.string().nullable(),
+      date: zod.string(),
+      driverKey: zod.string(),
+      driverName: zod.string(),
+      status: zod.enum(["draft", "sent", "issued"]),
+      comment: zod.string(),
+      sentAt: zod.string().nullable(),
+      issuedAt: zod.string().nullable(),
+      issuedByName: zod.string().nullable(),
+      lines: zod.array(
+        zod.object({
+          key: zod.string(),
+          kind: zod.enum(["box", "item"]),
+          name: zod.string(),
+          unit: zod.string(),
+          detail: zod.string(),
+          quantity: zod.number(),
+          computed: zod.number(),
+          checked: zod.boolean(),
+          actual: zod.number().nullable(),
+          note: zod.string(),
+          change: zod.enum(["none", "new", "changed", "removed"]),
+          previous: zod.number().nullable(),
+        }),
+      ),
+      stops: zod.array(
+        zod.object({
+          deliveryId: zod.string().uuid(),
+          siteName: zod.string(),
+          clientName: zod.string(),
+          branch: zod.string(),
+          type: zod.string(),
+          problem: zod.string(),
+          boxes: zod.array(zod.string()),
+          extras: zod.array(
+            zod.object({
+              name: zod.string(),
+              unit: zod.string(),
+              quantity: zod.number(),
+            }),
+          ),
+          removed: zod.boolean(),
+          change: zod.enum(["none", "new", "changed", "removed"]),
+        }),
+      ),
+      photos: zod.array(
+        zod.object({
+          id: zod.string().uuid(),
+          uploadedByName: zod.string(),
+          createdAt: zod.string(),
+        }),
+      ),
+      history: zod.array(
+        zod.object({
+          createdAt: zod.string(),
+          userName: zod.string(),
+          action: zod.string(),
+        }),
+      ),
+    }),
+  ),
+  unassigned: zod.array(zod.string()),
+});
+
+/**
+ * @summary updateLoadingSheetPlan
+ */
+export const updateLoadingSheetPlanBodyDateRegExp = new RegExp(
+  "^20(2[5-9]|30)-\\d{2}-\\d{2}$",
+);
+
+export const updateLoadingSheetPlanBodyQuantityMin = 0;
+
+export const UpdateLoadingSheetPlanBody = zod.object({
+  date: zod.string().regex(updateLoadingSheetPlanBodyDateRegExp),
+  driverKey: zod.string().min(1),
+  stopOrder: zod.array(zod.string().uuid()).optional(),
+  removedStopIds: zod.array(zod.string().uuid()).optional(),
+  quantityKey: zod.string().optional(),
+  quantity: zod.number().min(updateLoadingSheetPlanBodyQuantityMin).nullish(),
+});
+
+export const UpdateLoadingSheetPlanResponse = zod.object({
+  id: zod.string().nullable(),
+  date: zod.string(),
+  driverKey: zod.string(),
+  driverName: zod.string(),
+  status: zod.enum(["draft", "sent", "issued"]),
+  comment: zod.string(),
+  sentAt: zod.string().nullable(),
+  issuedAt: zod.string().nullable(),
+  issuedByName: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      key: zod.string(),
+      kind: zod.enum(["box", "item"]),
+      name: zod.string(),
+      unit: zod.string(),
+      detail: zod.string(),
+      quantity: zod.number(),
+      computed: zod.number(),
+      checked: zod.boolean(),
+      actual: zod.number().nullable(),
+      note: zod.string(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+      previous: zod.number().nullable(),
+    }),
+  ),
+  stops: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteName: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      type: zod.string(),
+      problem: zod.string(),
+      boxes: zod.array(zod.string()),
+      extras: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      removed: zod.boolean(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+    }),
+  ),
+  photos: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      uploadedByName: zod.string(),
+      createdAt: zod.string(),
+    }),
+  ),
+  history: zod.array(
+    zod.object({
+      createdAt: zod.string(),
+      userName: zod.string(),
+      action: zod.string(),
+    }),
+  ),
+});
+
+/**
+ * @summary sendLoadingSheet
+ */
+export const sendLoadingSheetBodyDateRegExp = new RegExp(
+  "^20(2[5-9]|30)-\\d{2}-\\d{2}$",
+);
+
+export const SendLoadingSheetBody = zod.object({
+  date: zod.string().regex(sendLoadingSheetBodyDateRegExp),
+  driverKey: zod.string().min(1),
+});
+
+export const SendLoadingSheetResponse = zod.object({
+  id: zod.string().nullable(),
+  date: zod.string(),
+  driverKey: zod.string(),
+  driverName: zod.string(),
+  status: zod.enum(["draft", "sent", "issued"]),
+  comment: zod.string(),
+  sentAt: zod.string().nullable(),
+  issuedAt: zod.string().nullable(),
+  issuedByName: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      key: zod.string(),
+      kind: zod.enum(["box", "item"]),
+      name: zod.string(),
+      unit: zod.string(),
+      detail: zod.string(),
+      quantity: zod.number(),
+      computed: zod.number(),
+      checked: zod.boolean(),
+      actual: zod.number().nullable(),
+      note: zod.string(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+      previous: zod.number().nullable(),
+    }),
+  ),
+  stops: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteName: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      type: zod.string(),
+      problem: zod.string(),
+      boxes: zod.array(zod.string()),
+      extras: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      removed: zod.boolean(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+    }),
+  ),
+  photos: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      uploadedByName: zod.string(),
+      createdAt: zod.string(),
+    }),
+  ),
+  history: zod.array(
+    zod.object({
+      createdAt: zod.string(),
+      userName: zod.string(),
+      action: zod.string(),
+    }),
+  ),
+});
+
+/**
+ * @summary getLoadingSheet
+ */
+export const GetLoadingSheetParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const GetLoadingSheetResponse = zod.object({
+  id: zod.string().nullable(),
+  date: zod.string(),
+  driverKey: zod.string(),
+  driverName: zod.string(),
+  status: zod.enum(["draft", "sent", "issued"]),
+  comment: zod.string(),
+  sentAt: zod.string().nullable(),
+  issuedAt: zod.string().nullable(),
+  issuedByName: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      key: zod.string(),
+      kind: zod.enum(["box", "item"]),
+      name: zod.string(),
+      unit: zod.string(),
+      detail: zod.string(),
+      quantity: zod.number(),
+      computed: zod.number(),
+      checked: zod.boolean(),
+      actual: zod.number().nullable(),
+      note: zod.string(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+      previous: zod.number().nullable(),
+    }),
+  ),
+  stops: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteName: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      type: zod.string(),
+      problem: zod.string(),
+      boxes: zod.array(zod.string()),
+      extras: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      removed: zod.boolean(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+    }),
+  ),
+  photos: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      uploadedByName: zod.string(),
+      createdAt: zod.string(),
+    }),
+  ),
+  history: zod.array(
+    zod.object({
+      createdAt: zod.string(),
+      userName: zod.string(),
+      action: zod.string(),
+    }),
+  ),
+});
+
+/**
+ * @summary markLoadingSheetLine
+ */
+export const MarkLoadingSheetLineParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const markLoadingSheetLineBodyActualMin = 0;
+
+export const markLoadingSheetLineBodyNoteMax = 500;
+
+export const MarkLoadingSheetLineBody = zod.object({
+  key: zod.string(),
+  quantity: zod.number(),
+  checked: zod.boolean(),
+  actual: zod.number().min(markLoadingSheetLineBodyActualMin).nullable(),
+  note: zod.string().max(markLoadingSheetLineBodyNoteMax),
+});
+
+export const MarkLoadingSheetLineResponse = zod.object({
+  id: zod.string().nullable(),
+  date: zod.string(),
+  driverKey: zod.string(),
+  driverName: zod.string(),
+  status: zod.enum(["draft", "sent", "issued"]),
+  comment: zod.string(),
+  sentAt: zod.string().nullable(),
+  issuedAt: zod.string().nullable(),
+  issuedByName: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      key: zod.string(),
+      kind: zod.enum(["box", "item"]),
+      name: zod.string(),
+      unit: zod.string(),
+      detail: zod.string(),
+      quantity: zod.number(),
+      computed: zod.number(),
+      checked: zod.boolean(),
+      actual: zod.number().nullable(),
+      note: zod.string(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+      previous: zod.number().nullable(),
+    }),
+  ),
+  stops: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteName: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      type: zod.string(),
+      problem: zod.string(),
+      boxes: zod.array(zod.string()),
+      extras: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      removed: zod.boolean(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+    }),
+  ),
+  photos: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      uploadedByName: zod.string(),
+      createdAt: zod.string(),
+    }),
+  ),
+  history: zod.array(
+    zod.object({
+      createdAt: zod.string(),
+      userName: zod.string(),
+      action: zod.string(),
+    }),
+  ),
+});
+
+/**
+ * @summary commentLoadingSheet
+ */
+export const CommentLoadingSheetParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const commentLoadingSheetBodyCommentMax = 1000;
+
+export const CommentLoadingSheetBody = zod.object({
+  comment: zod.string().max(commentLoadingSheetBodyCommentMax),
+});
+
+export const CommentLoadingSheetResponse = zod.object({
+  id: zod.string().nullable(),
+  date: zod.string(),
+  driverKey: zod.string(),
+  driverName: zod.string(),
+  status: zod.enum(["draft", "sent", "issued"]),
+  comment: zod.string(),
+  sentAt: zod.string().nullable(),
+  issuedAt: zod.string().nullable(),
+  issuedByName: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      key: zod.string(),
+      kind: zod.enum(["box", "item"]),
+      name: zod.string(),
+      unit: zod.string(),
+      detail: zod.string(),
+      quantity: zod.number(),
+      computed: zod.number(),
+      checked: zod.boolean(),
+      actual: zod.number().nullable(),
+      note: zod.string(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+      previous: zod.number().nullable(),
+    }),
+  ),
+  stops: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteName: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      type: zod.string(),
+      problem: zod.string(),
+      boxes: zod.array(zod.string()),
+      extras: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      removed: zod.boolean(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+    }),
+  ),
+  photos: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      uploadedByName: zod.string(),
+      createdAt: zod.string(),
+    }),
+  ),
+  history: zod.array(
+    zod.object({
+      createdAt: zod.string(),
+      userName: zod.string(),
+      action: zod.string(),
+    }),
+  ),
+});
+
+/**
+ * @summary requestLoadingSheetUpload
+ */
+export const RequestLoadingSheetUploadParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const RequestLoadingSheetUploadResponse = zod.object({
+  uploadURL: zod.string(),
+  objectPath: zod.string(),
+});
+
+/**
+ * @summary addLoadingSheetPhoto
+ */
+export const AddLoadingSheetPhotoParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const AddLoadingSheetPhotoBody = zod.object({
+  objectPath: zod.string(),
+});
+
+export const AddLoadingSheetPhotoResponse = zod.object({
+  id: zod.string().nullable(),
+  date: zod.string(),
+  driverKey: zod.string(),
+  driverName: zod.string(),
+  status: zod.enum(["draft", "sent", "issued"]),
+  comment: zod.string(),
+  sentAt: zod.string().nullable(),
+  issuedAt: zod.string().nullable(),
+  issuedByName: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      key: zod.string(),
+      kind: zod.enum(["box", "item"]),
+      name: zod.string(),
+      unit: zod.string(),
+      detail: zod.string(),
+      quantity: zod.number(),
+      computed: zod.number(),
+      checked: zod.boolean(),
+      actual: zod.number().nullable(),
+      note: zod.string(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+      previous: zod.number().nullable(),
+    }),
+  ),
+  stops: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteName: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      type: zod.string(),
+      problem: zod.string(),
+      boxes: zod.array(zod.string()),
+      extras: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      removed: zod.boolean(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+    }),
+  ),
+  photos: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      uploadedByName: zod.string(),
+      createdAt: zod.string(),
+    }),
+  ),
+  history: zod.array(
+    zod.object({
+      createdAt: zod.string(),
+      userName: zod.string(),
+      action: zod.string(),
+    }),
+  ),
+});
+
+/**
+ * @summary deleteLoadingSheetPhoto
+ */
+export const DeleteLoadingSheetPhotoParams = zod.object({
+  id: zod.coerce.string().uuid(),
+  photoId: zod.coerce.string().uuid(),
+});
+
+export const DeleteLoadingSheetPhotoResponse = zod.object({
+  id: zod.string().nullable(),
+  date: zod.string(),
+  driverKey: zod.string(),
+  driverName: zod.string(),
+  status: zod.enum(["draft", "sent", "issued"]),
+  comment: zod.string(),
+  sentAt: zod.string().nullable(),
+  issuedAt: zod.string().nullable(),
+  issuedByName: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      key: zod.string(),
+      kind: zod.enum(["box", "item"]),
+      name: zod.string(),
+      unit: zod.string(),
+      detail: zod.string(),
+      quantity: zod.number(),
+      computed: zod.number(),
+      checked: zod.boolean(),
+      actual: zod.number().nullable(),
+      note: zod.string(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+      previous: zod.number().nullable(),
+    }),
+  ),
+  stops: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteName: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      type: zod.string(),
+      problem: zod.string(),
+      boxes: zod.array(zod.string()),
+      extras: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      removed: zod.boolean(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+    }),
+  ),
+  photos: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      uploadedByName: zod.string(),
+      createdAt: zod.string(),
+    }),
+  ),
+  history: zod.array(
+    zod.object({
+      createdAt: zod.string(),
+      userName: zod.string(),
+      action: zod.string(),
+    }),
+  ),
+});
+
+/**
+ * @summary issueLoadingSheet
+ */
+export const IssueLoadingSheetParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const IssueLoadingSheetResponse = zod.object({
+  id: zod.string().nullable(),
+  date: zod.string(),
+  driverKey: zod.string(),
+  driverName: zod.string(),
+  status: zod.enum(["draft", "sent", "issued"]),
+  comment: zod.string(),
+  sentAt: zod.string().nullable(),
+  issuedAt: zod.string().nullable(),
+  issuedByName: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      key: zod.string(),
+      kind: zod.enum(["box", "item"]),
+      name: zod.string(),
+      unit: zod.string(),
+      detail: zod.string(),
+      quantity: zod.number(),
+      computed: zod.number(),
+      checked: zod.boolean(),
+      actual: zod.number().nullable(),
+      note: zod.string(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+      previous: zod.number().nullable(),
+    }),
+  ),
+  stops: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteName: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      type: zod.string(),
+      problem: zod.string(),
+      boxes: zod.array(zod.string()),
+      extras: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      removed: zod.boolean(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+    }),
+  ),
+  photos: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      uploadedByName: zod.string(),
+      createdAt: zod.string(),
+    }),
+  ),
+  history: zod.array(
+    zod.object({
+      createdAt: zod.string(),
+      userName: zod.string(),
+      action: zod.string(),
+    }),
+  ),
+});
+
+/**
+ * @summary updateIssuedLoadingSheetLine
+ */
+export const UpdateIssuedLoadingSheetLineParams = zod.object({
+  id: zod.coerce.string().uuid(),
+});
+
+export const updateIssuedLoadingSheetLineBodyActualMin = 0;
+
+export const updateIssuedLoadingSheetLineBodyNoteMax = 500;
+
+export const UpdateIssuedLoadingSheetLineBody = zod.object({
+  key: zod.string(),
+  actual: zod.number().min(updateIssuedLoadingSheetLineBodyActualMin),
+  note: zod.string().max(updateIssuedLoadingSheetLineBodyNoteMax),
+});
+
+export const UpdateIssuedLoadingSheetLineResponse = zod.object({
+  id: zod.string().nullable(),
+  date: zod.string(),
+  driverKey: zod.string(),
+  driverName: zod.string(),
+  status: zod.enum(["draft", "sent", "issued"]),
+  comment: zod.string(),
+  sentAt: zod.string().nullable(),
+  issuedAt: zod.string().nullable(),
+  issuedByName: zod.string().nullable(),
+  lines: zod.array(
+    zod.object({
+      key: zod.string(),
+      kind: zod.enum(["box", "item"]),
+      name: zod.string(),
+      unit: zod.string(),
+      detail: zod.string(),
+      quantity: zod.number(),
+      computed: zod.number(),
+      checked: zod.boolean(),
+      actual: zod.number().nullable(),
+      note: zod.string(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+      previous: zod.number().nullable(),
+    }),
+  ),
+  stops: zod.array(
+    zod.object({
+      deliveryId: zod.string().uuid(),
+      siteName: zod.string(),
+      clientName: zod.string(),
+      branch: zod.string(),
+      type: zod.string(),
+      problem: zod.string(),
+      boxes: zod.array(zod.string()),
+      extras: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
+      removed: zod.boolean(),
+      change: zod.enum(["none", "new", "changed", "removed"]),
+    }),
+  ),
+  photos: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      uploadedByName: zod.string(),
+      createdAt: zod.string(),
+    }),
+  ),
+  history: zod.array(
+    zod.object({
+      createdAt: zod.string(),
+      userName: zod.string(),
+      action: zod.string(),
+    }),
+  ),
 });

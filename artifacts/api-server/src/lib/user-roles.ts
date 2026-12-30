@@ -28,6 +28,7 @@ export function normalizeUserRole(role: AppUser["role"]): UserRole {
     case "driver":
     case "logistician":
     case "manager":
+    case "storekeeper":
       return role;
   }
 }
