@@ -5,6 +5,7 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { LoadingSheetExtra } from "./loadingSheetExtra";
 import type { LoadingSheetLineChange } from "./loadingSheetLineChange";
 import type { LoadingSheetLineKind } from "./loadingSheetLineKind";
 
@@ -23,4 +24,5 @@ export interface LoadingSheetLine {
   change: LoadingSheetLineChange;
   /** @nullable */
   previous: number | null;
+  contents: LoadingSheetExtra[];
 }

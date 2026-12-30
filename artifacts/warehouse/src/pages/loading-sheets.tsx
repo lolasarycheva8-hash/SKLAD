@@ -7,22 +7,17 @@ import {
   useSendLoadingSheet, useUpdateIssuedLoadingSheetLine, useUpdateLoadingSheetPlan,
   type LoadingSheet, type LoadingSheetLine,
 } from "@workspace/api-client-react";
-import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Camera, Check, Printer, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, Camera, Check, ChevronDown, Printer, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { usePermissions } from "@/hooks/use-permissions";
 import { cn } from "@/lib/utils";
+import { formatDay, missingContentWarning, moscowTime, moscowToday } from "@/lib/loading-sheet-format";
 
-export function todayISO(now = new Date()) {
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
-export const formatDay = (date: string) => `${date.slice(8, 10)}.${date.slice(5, 7)}`;
-const time = (value: string) =>
-  new Date(value).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 const isShort = (line: LoadingSheetLine) => line.actual !== null && line.actual < line.quantity;
 const required = (sheet: LoadingSheet) => sheet.lines.filter((line) => line.quantity > 0);
@@ -49,7 +44,7 @@ const CHANGE_LABEL = { new: "добавлено", changed: "изменено", r
 export default function LoadingSheetsPage() {
   const search = new URLSearchParams(useSearch());
   const [, navigate] = useLocation();
-  const date = search.get("date") || todayISO();
+  const date = search.get("date") || moscowToday();
   const driver = search.get("driver");
   const { user } = usePermissions();
   const logistician = !!user && user.role !== "storekeeper";
@@ -70,6 +65,28 @@ export default function LoadingSheetsPage() {
     },
   };
   const send = useSendLoadingSheet(options);
+  const [confirming, setConfirming] = useState<LoadingSheet | null>(null);
+  const sendNow = (sheet: LoadingSheet) =>
+    send.mutate({ data: { date: sheet.date, driverKey: sheet.driverKey } });
+  // Если у магазина нет состава, перед отправкой переспрашиваем.
+  const askSend = (sheet: LoadingSheet) =>
+    missingContentWarning(sheet.stops) ? setConfirming(sheet) : sendNow(sheet);
+  const confirmDialog = confirming && (
+    <Dialog open onOpenChange={(open) => !open && setConfirming(null)}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Отправить складу?</DialogTitle>
+          <DialogDescription data-testid="text-send-warning">
+            {missingContentWarning(confirming.stops)} Отправить всё равно?
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={() => setConfirming(null)}>Отмена</Button>
+          <Button onClick={() => { sendNow(confirming); setConfirming(null); }}>Отправить</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
   const go = (next: { date?: string; driver?: string | null }) => {
     const params = new URLSearchParams({ date: next.date ?? date });
     if (next.driver) params.set("driver", next.driver);
@@ -79,8 +96,11 @@ export default function LoadingSheetsPage() {
 
   if (selected) {
     return (
-      <SheetView key={selected.driverKey} sheet={selected} logistician={logistician}
-        options={options} back={() => go({})} />
+      <>
+        <SheetView key={selected.driverKey} sheet={selected} logistician={logistician}
+          options={options} back={() => go({})} sending={send.isPending} onSend={() => askSend(selected)} />
+        {confirmDialog}
+      </>
     );
   }
 
@@ -117,24 +137,26 @@ export default function LoadingSheetsPage() {
             </button>
             {logistician && sheet.status === "draft" && (
               <Button className="w-full" disabled={send.isPending}
-                onClick={() => send.mutate({ data: { date, driverKey: sheet.driverKey } })}>
+                onClick={() => askSend(sheet)}>
                 Отправить складу
               </Button>
             )}
           </div>
         );
       })}
+      {confirmDialog}
     </div>
   );
 }
 
 type Options = { mutation: { onSettled: () => unknown; onError: (error: unknown) => void } };
 
-function SheetView({ sheet, logistician, options, back }: {
+function SheetView({ sheet, logistician, options, back, sending, onSend }: {
   sheet: LoadingSheet; logistician: boolean; options: Options; back: () => void;
+  sending: boolean; onSend: () => void;
 }) {
   const plan = useUpdateLoadingSheetPlan(options);
-  const send = useSendLoadingSheet(options);
+  const [openBox, setOpenBox] = useState<string | null>(null);
   const mark = useMarkLoadingSheetLine(options);
   const issue = useIssueLoadingSheet(options);
   const comment = useCommentLoadingSheet(options);
@@ -185,6 +207,7 @@ function SheetView({ sheet, logistician, options, back }: {
   }
 
   const statusBadge = sheetStatus(sheet);
+  const warning = missingContentWarning(sheet.stops);
   const canMark = sent && !!id;
 
   return (
@@ -207,7 +230,7 @@ function SheetView({ sheet, logistician, options, back }: {
         </div>
         <Badge className={cn("mt-2 border-0", statusBadge.className)}>{statusBadge.label}</Badge>
         {issued && (
-          <div className="mt-1 text-sm">Выдал {sheet.issuedByName}, {sheet.issuedAt && time(sheet.issuedAt)}</div>
+          <div className="mt-1 text-sm">Выдал {sheet.issuedByName}, {sheet.issuedAt && moscowTime(sheet.issuedAt)}</div>
         )}
         {sent && (
           <div className="mt-3 h-2 rounded bg-muted">
@@ -216,9 +239,15 @@ function SheetView({ sheet, logistician, options, back }: {
         )}
       </div>
 
+      {warning && (
+        <div className="flex gap-2 rounded-md border border-orange-300 bg-orange-50 p-3 text-sm text-orange-900"
+          data-testid="text-missing-content">
+          <AlertTriangle className="h-5 w-5 shrink-0" />{warning}
+        </div>
+      )}
+
       {logistician && status === "draft" && (
-        <Button className="w-full" disabled={send.isPending} data-testid="button-send-sheet"
-          onClick={() => send.mutate({ data: { date, driverKey } })}>
+        <Button className="w-full" disabled={sending} data-testid="button-send-sheet" onClick={onSend}>
           Отправить складу
         </Button>
       )}
@@ -262,7 +291,38 @@ function SheetView({ sheet, logistician, options, back }: {
                     </button>
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className={cn(line.change === "removed" && "line-through")}>{line.name}</div>
+                    {line.contents.length > 0 ? (
+                      <button className={cn("flex items-center gap-1 text-left", line.change === "removed" && "line-through")}
+                        aria-expanded={openBox === line.key}
+                        onClick={() => setOpenBox(openBox === line.key ? null : line.key)}>
+                        {line.name}
+                        <ChevronDown className={cn("h-4 w-4 shrink-0", openBox === line.key && "rotate-180")} />
+                      </button>
+                    ) : (
+                      <div className={cn(line.change === "removed" && "line-through")}>{line.name}</div>
+                    )}
+                    {openBox === line.key && (
+                      <table className="my-1 w-full text-sm" data-testid="table-box-contents">
+                        <thead className="text-xs text-muted-foreground">
+                          <tr>
+                            <th className="text-left font-normal">Товар</th>
+                            <th className="pl-2 text-right font-normal">На одну</th>
+                            <th className="pl-2 text-right font-normal">На все</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {line.contents.map((item) => (
+                            <tr key={item.name} className="border-t">
+                              <td className="py-1">{item.name}</td>
+                              <td className="pl-2 text-right whitespace-nowrap">{item.quantity} {item.unit}</td>
+                              <td className="pl-2 text-right whitespace-nowrap font-medium">
+                                {Math.round(item.quantity * line.quantity * 100) / 100} {item.unit}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
                     {line.detail && <div className="text-xs text-muted-foreground">{line.detail}</div>}
                     {line.change !== "none" && (
                       <div className="text-xs text-amber-800">
@@ -411,7 +471,7 @@ function SheetView({ sheet, logistician, options, back }: {
           <summary className="cursor-pointer font-semibold">История</summary>
           {sheet.history.map((event, index) => (
             <div key={index} className="py-1 text-muted-foreground">
-              {time(event.createdAt)} · {event.userName} · {event.action}
+              {moscowTime(event.createdAt)} · {event.userName} · {event.action}
             </div>
           ))}
         </details>

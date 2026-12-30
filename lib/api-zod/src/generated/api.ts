@@ -8701,6 +8701,13 @@ export const ListLoadingSheetsResponse = zod.object({
           note: zod.string(),
           change: zod.enum(["none", "new", "changed", "removed"]),
           previous: zod.number().nullable(),
+          contents: zod.array(
+            zod.object({
+              name: zod.string(),
+              unit: zod.string(),
+              quantity: zod.number(),
+            }),
+          ),
         }),
       ),
       stops: zod.array(
@@ -8784,6 +8791,13 @@ export const UpdateLoadingSheetPlanResponse = zod.object({
       note: zod.string(),
       change: zod.enum(["none", "new", "changed", "removed"]),
       previous: zod.number().nullable(),
+      contents: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
     }),
   ),
   stops: zod.array(
@@ -8858,6 +8872,13 @@ export const SendLoadingSheetResponse = zod.object({
       note: zod.string(),
       change: zod.enum(["none", "new", "changed", "removed"]),
       previous: zod.number().nullable(),
+      contents: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
     }),
   ),
   stops: zod.array(
@@ -8927,6 +8948,13 @@ export const GetLoadingSheetResponse = zod.object({
       note: zod.string(),
       change: zod.enum(["none", "new", "changed", "removed"]),
       previous: zod.number().nullable(),
+      contents: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
     }),
   ),
   stops: zod.array(
@@ -9008,6 +9036,13 @@ export const MarkLoadingSheetLineResponse = zod.object({
       note: zod.string(),
       change: zod.enum(["none", "new", "changed", "removed"]),
       previous: zod.number().nullable(),
+      contents: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
     }),
   ),
   stops: zod.array(
@@ -9083,6 +9118,13 @@ export const CommentLoadingSheetResponse = zod.object({
       note: zod.string(),
       change: zod.enum(["none", "new", "changed", "removed"]),
       previous: zod.number().nullable(),
+      contents: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
     }),
   ),
   stops: zod.array(
@@ -9168,6 +9210,13 @@ export const AddLoadingSheetPhotoResponse = zod.object({
       note: zod.string(),
       change: zod.enum(["none", "new", "changed", "removed"]),
       previous: zod.number().nullable(),
+      contents: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
     }),
   ),
   stops: zod.array(
@@ -9238,6 +9287,13 @@ export const DeleteLoadingSheetPhotoResponse = zod.object({
       note: zod.string(),
       change: zod.enum(["none", "new", "changed", "removed"]),
       previous: zod.number().nullable(),
+      contents: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
     }),
   ),
   stops: zod.array(
@@ -9307,6 +9363,13 @@ export const IssueLoadingSheetResponse = zod.object({
       note: zod.string(),
       change: zod.enum(["none", "new", "changed", "removed"]),
       previous: zod.number().nullable(),
+      contents: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
     }),
   ),
   stops: zod.array(
@@ -9386,6 +9449,13 @@ export const UpdateIssuedLoadingSheetLineResponse = zod.object({
       note: zod.string(),
       change: zod.enum(["none", "new", "changed", "removed"]),
       previous: zod.number().nullable(),
+      contents: zod.array(
+        zod.object({
+          name: zod.string(),
+          unit: zod.string(),
+          quantity: zod.number(),
+        }),
+      ),
     }),
   ),
   stops: zod.array(

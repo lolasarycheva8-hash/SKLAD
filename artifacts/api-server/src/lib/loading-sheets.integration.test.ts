@@ -94,6 +94,7 @@ test("лист загрузки: состав, отправка, нехватк�
       ["box", `Коробочка ${tag}`, 2], ["item", mop!.name, 4], ["item", shovel!.name, 2],
     ]);
     assert.equal(sheet.stops.find((s) => s.type === "открывашка")!.problem, "состав не задан");
+    assert.deepEqual(sheet.lines[0]!.contents, [{ name: mop!.name, unit: "шт", quantity: 2 }], "состав одной коробочки без цен");
     assert.equal(await sheetOf(keeper), undefined, "черновик складу не виден");
 
     const order = sheet.stops.map((s) => s.deliveryId).reverse();

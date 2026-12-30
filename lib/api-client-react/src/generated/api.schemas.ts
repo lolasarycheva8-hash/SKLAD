@@ -23,6 +23,12 @@ export const LoadingSheetLineChange = {
   removed: "removed",
 } as const;
 
+export interface LoadingSheetExtra {
+  name: string;
+  unit: string;
+  quantity: number;
+}
+
 export interface LoadingSheetLine {
   key: string;
   kind: LoadingSheetLineKind;
@@ -38,12 +44,7 @@ export interface LoadingSheetLine {
   change: LoadingSheetLineChange;
   /** @nullable */
   previous: number | null;
-}
-
-export interface LoadingSheetExtra {
-  name: string;
-  unit: string;
-  quantity: number;
+  contents: LoadingSheetExtra[];
 }
 
 export type LoadingSheetStopChange =

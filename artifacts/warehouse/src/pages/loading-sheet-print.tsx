@@ -2,6 +2,7 @@ import { useSearch, Link } from "wouter";
 import { useListLoadingSheets, type LoadingSheetLine } from "@workspace/api-client-react";
 import { Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { longDay, missingContentWarning } from "@/lib/loading-sheet-format";
 
 const cell = "border border-gray-400 px-2 py-1 text-left align-top";
 
@@ -43,9 +44,8 @@ export default function LoadingSheetPrint() {
   if (!sheet) return <div className="p-8">Лист не найден</div>;
   const lines = sheet.lines.filter((line) => line.quantity > 0);
   const stops = sheet.stops.filter((stop) => !stop.removed);
-  const day = new Date(`${date}T12:00:00`).toLocaleDateString("ru-RU", {
-    weekday: "long", day: "numeric", month: "long", year: "numeric",
-  });
+  const day = longDay(date);
+  const warning = missingContentWarning(sheet.stops);
   const branches = [...new Set(stops.map((stop) => stop.branch).filter(Boolean))].join(", ");
   return (
     <div className="min-h-screen bg-white text-black">
@@ -61,6 +61,7 @@ export default function LoadingSheetPrint() {
           {day} · {branches} · магазинов {stops.length}
           {sheet.status === "draft" && " · ЧЕРНОВИК"}
         </p>
+        {warning && <p className="mb-4 border-2 border-black p-2 font-bold">{warning}</p>}
         <div className="grid grid-cols-2 gap-4 mb-4">
           <Totals title="1. Коробочки" lines={lines.filter((line) => line.kind === "box")} total />
           <Totals title="2. Дополнительно" lines={lines.filter((line) => line.kind === "item")} />
@@ -83,7 +84,7 @@ export default function LoadingSheetPrint() {
                   {stop.problem && <div className="font-bold">{stop.problem}</div>}
                 </td>
                 <td className={cell}>
-                  {stop.extras.map((extra) => extra.quantity === 1 ? extra.name : `${extra.name} — ${extra.quantity} ${extra.unit}`).join("; ") || "—"}
+                  {stop.extras.map((extra) => `${extra.name} — ${extra.quantity} ${extra.unit}`).join("; ") || "—"}
                 </td>
                 <td className={cell} />
               </tr>

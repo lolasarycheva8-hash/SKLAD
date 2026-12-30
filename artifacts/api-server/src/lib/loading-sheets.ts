@@ -17,7 +17,9 @@ export class LoadingSheetError extends Error {
 }
 
 type Extra = { productId: string; name: string; unit: string; quantity: number };
-type Box = { key: string; name: string; detail: string };
+type Content = { name: string; unit: string; quantity: number };
+// contents — товары на одну коробочку, без цен.
+type Box = { key: string; name: string; detail: string; contents: Content[] };
 type PlanStop = {
   deliveryId: string; siteName: string; clientName: string; branch: string; type: string;
   problem: string; boxes: Box[]; extras: Extra[];
@@ -25,7 +27,7 @@ type PlanStop = {
 type DriverPlan = { driverName: string; stops: PlanStop[] };
 type Line = {
   key: string; kind: "box" | "item"; name: string; unit: string; detail: string;
-  quantity: number; computed: number;
+  quantity: number; computed: number; contents: Content[];
 };
 type StopView = Omit<PlanStop, "boxes" | "extras"> & {
   boxes: string[]; extras: { name: string; unit: string; quantity: number }[];
@@ -118,11 +120,11 @@ export async function buildLoadingPlan(date: string, database: Database = db) {
         .where(inArray(orderItemsTable.orderId, orderIds))
     : [];
   const setProductIds = [...new Set([...compositions.values()].flatMap((c) => c.items.map((i) => i.productId)))];
-  const productNames = new Map(
+  const setProducts = new Map(
     setProductIds.length
-      ? (await database.select({ id: productsTable.id, name: productsTable.name })
+      ? (await database.select({ id: productsTable.id, name: productsTable.name, unit: productsTable.unit })
           .from(productsTable).where(inArray(productsTable.id, setProductIds)))
-          .map((row) => [row.id, row.name])
+          .map((row) => [row.id, row])
       : [],
   );
 
@@ -155,11 +157,17 @@ export async function buildLoadingPlan(date: string, database: Database = db) {
           ? `${capitalize(type)} (особый состав)`
           : setName.toLocaleLowerCase("ru").startsWith(type) ? setName : `${capitalize(type)} ${setName}`;
         const signature = content.map((item) => `${item.productId}:${item.quantity}`).sort().join(",");
+        const contents = content.map((item) => ({
+          name: setProducts.get(item.productId)?.name ?? "товар",
+          unit: setProducts.get(item.productId)?.unit ?? "шт",
+          quantity: item.quantity,
+        })).sort((a, b) => byText(a.name, b.name));
         boxes.push({
+          contents,
           key: custom ? `box:${composition.setId}:${signature}` : `box:${composition.setId}`,
           name: custom && setName ? `${base} (изменён состав)` : base,
           detail: custom
-            ? content.map((item) => `${productNames.get(item.productId) ?? "товар"} × ${item.quantity}`).join("; ")
+            ? contents.map((item) => `${item.name} × ${item.quantity}`).join("; ")
             : "",
         });
       }
@@ -196,13 +204,16 @@ function currentContent(stops: PlanStop[], sheet: SheetRow | undefined) {
   const removed = new Set(sheet?.removedStopIds ?? []);
   const active = stops.filter((stop) => !removed.has(stop.deliveryId));
   const lines = new Map<string, Line>();
-  const add = (key: string, kind: Line["kind"], name: string, unit: string, detail: string, quantity: number) => {
-    const line = lines.get(key) ?? { key, kind, name, unit, detail, quantity: 0, computed: 0 };
+  const add = (
+    key: string, kind: Line["kind"], name: string, unit: string, detail: string, quantity: number,
+    contents: Content[] = [],
+  ) => {
+    const line = lines.get(key) ?? { key, kind, name, unit, detail, contents, quantity: 0, computed: 0 };
     line.computed = Math.round((line.computed + quantity) * 100) / 100;
     lines.set(key, line);
   };
   for (const stop of active) {
-    for (const box of stop.boxes) add(box.key, "box", box.name, "шт", box.detail, 1);
+    for (const box of stop.boxes) add(box.key, "box", box.name, "шт", box.detail, 1, box.contents);
     for (const extra of stop.extras) add(`item:${extra.productId}`, "item", extra.name, extra.unit, "", extra.quantity);
   }
   const result = [...lines.values()].map((line) => ({
@@ -220,7 +231,7 @@ function lineView(
   // Отметка действует, только пока количество не изменилось.
   const valid = mark && mark.quantity === line.quantity ? mark : undefined;
   return {
-    ...line, checked: valid?.checked ?? false, actual: valid?.actual ?? null, note: valid?.note ?? "",
+    ...line, contents: line.contents ?? [], checked: valid?.checked ?? false, actual: valid?.actual ?? null, note: valid?.note ?? "",
     change, previous,
   };
 }
@@ -229,7 +240,7 @@ function sheetContent(stops: PlanStop[], sheet: SheetRow | undefined, actor: Loa
   if (sheet?.status === "issued") {
     const issued = sheet.issued as IssuedSnapshot;
     return {
-      lines: issued.lines.map((line) => ({ ...line, checked: true, change: "none" as const, previous: null })),
+      lines: issued.lines.map((line) => ({ ...line, contents: line.contents ?? [], checked: true, change: "none" as const, previous: null })),
       stops: issued.stops.map((stop) => ({ ...stop, removed: false, change: "none" as const })),
     };
   }
@@ -238,8 +249,10 @@ function sheetContent(stops: PlanStop[], sheet: SheetRow | undefined, actor: Loa
   const before = new Map(baseline?.lines.map((line) => [line.key, line]));
   const lines = current.lines.map((line) => {
     const old = before.get(line.key);
-    const change = !baseline ? "none" : !old ? "new" : old.quantity !== line.quantity ? "changed" : "none";
-    return lineView(line, sheet?.marks[line.key], change, change === "changed" ? old!.quantity : null);
+    const recounted = !!old && old.quantity !== line.quantity;
+    const refilled = !!old && JSON.stringify(old.contents ?? []) !== JSON.stringify(line.contents);
+    const change = !baseline ? "none" : !old ? "new" : recounted || refilled ? "changed" : "none";
+    return lineView(line, sheet?.marks[line.key], change, recounted ? old!.quantity : null);
   });
   const present = new Set(current.lines.map((line) => line.key));
   for (const old of baseline?.lines ?? []) {
